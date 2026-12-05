@@ -1,0 +1,128 @@
+rules:
+  - id: lab02-forbid-aes-ecb
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      AES-ECB is insecure (leaks plaintext patterns and provides no integrity).
+      Use an AEAD mode such as EVP_aes_256_gcm() for Lab 02 client-side encryption.
+    pattern-either:
+      - pattern: EVP_aes_128_ecb(...)
+      - pattern: EVP_aes_192_ecb(...)
+      - pattern: EVP_aes_256_ecb(...)
+      - pattern: AES_ecb_encrypt(...)
+
+  - id: lab02-forbid-weak-hash-md5-sha1
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      MD5 and SHA-1 are cryptographically broken. Use Argon2id/PBKDF2/scrypt
+      with salt/pepper for passwords, and SHA-256/SHA-3 for general hashing.
+    pattern-either:
+      - pattern: EVP_md5(...)
+      - pattern: EVP_sha1(...)
+      - pattern: MD5(...)
+      - pattern: SHA1(...)
+      - pattern: MD5_Init(...)
+      - pattern: SHA1_Init(...)
+
+  - id: lab02-forbid-insecure-rng
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      rand()/srand()/random() are predictable and must not be used for keys,
+      IVs, nonces, salts, or temporary share URLs. Use a CSPRNG (RAND_bytes,
+      randombytes_buf, or getrandom).
+    pattern-either:
+      - pattern: rand()
+      - pattern: std::rand()
+      - pattern: srand(...)
+      - pattern: std::srand(...)
+      - pattern: random()
+
+  - id: lab02-forbid-deprecated-openssl-lowlevel
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      Deprecated low-level OpenSSL 1.x AES/DH APIs are error-prone and unsafe.
+      Use modern OpenSSL 3 EVP_CIPHER_* and EVP_PKEY_* (e.g., X25519 / ECDH) APIs.
+    pattern-either:
+      - pattern: AES_set_encrypt_key(...)
+      - pattern: AES_set_decrypt_key(...)
+      - pattern: AES_encrypt(...)
+      - pattern: AES_decrypt(...)
+      - pattern: DH_new(...)
+      - pattern: DH_generate_key(...)
+
+  - id: lab02-forbid-unsafe-c-string
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      Unbounded C string functions risk buffer overflows. Use std::string or
+      bounded functions (snprintf, strncpy with explicit null-termination).
+    pattern-either:
+      - pattern: strcpy(...)
+      - pattern: std::strcpy(...)
+      - pattern: strcat(...)
+      - pattern: std::strcat(...)
+      - pattern: sprintf(...)
+      - pattern: std::sprintf(...)
+      - pattern: gets(...)
+
+  - id: lab02-forbid-shell-exec
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      Avoid system()/popen() due to OS command injection risk. Use native C++
+      libraries or execve-family APIs without a shell.
+    pattern-either:
+      - pattern: system(...)
+      - pattern: std::system(...)
+      - pattern: popen(...)
+
+  - id: lab02-insecure-zeroize-memset
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      memset(..., 0, ...) on sensitive key/password buffers can be optimized away
+      by the compiler (dead-store elimination). Use OPENSSL_cleanse(),
+      explicit_bzero(), or sodium_memzero() to securely wipe key material.
+    pattern-either:
+      - patterns:
+          - pattern: memset($BUF, 0, $LEN)
+          - metavariable-regex:
+              metavariable: $BUF
+              regex: '(?i).*(key|secret|pass|pwd|token|salt|pepper|iv|nonce|session|priv|plain).*'
+      - patterns:
+          - pattern: std::memset($BUF, 0, $LEN)
+          - metavariable-regex:
+              metavariable: $BUF
+              regex: '(?i).*(key|secret|pass|pwd|token|salt|pepper|iv|nonce|session|priv|plain).*'
+
+  - id: lab02-non-constant-time-secret-compare
+    languages: [c, cpp]
+    severity: ERROR
+    message: >-
+      memcmp() is not constant-time and leaks timing side-channels when comparing
+      authentication tags, password hashes, HMACs, or tokens. Use CRYPTO_memcmp()
+      or sodium_memcmp().
+    pattern-either:
+      - patterns:
+          - pattern: memcmp($A, $B, $LEN)
+          - metavariable-regex:
+              metavariable: $A
+              regex: '(?i).*(key|secret|hash|digest|mac|hmac|tag|token|sig|pass|pwd).*'
+      - patterns:
+          - pattern: memcmp($A, $B, $LEN)
+          - metavariable-regex:
+              metavariable: $B
+              regex: '(?i).*(key|secret|hash|digest|mac|hmac|tag|token|sig|pass|pwd).*'
+      - patterns:
+          - pattern: std::memcmp($A, $B, $LEN)
+          - metavariable-regex:
+              metavariable: $A
+              regex: '(?i).*(key|secret|hash|digest|mac|hmac|tag|token|sig|pass|pwd).*'
+      - patterns:
+          - pattern: std::memcmp($A, $B, $LEN)
+          - metavariable-regex:
+              metavariable: $B
+              regex: '(?i).*(key|secret|hash|digest|mac|hmac|tag|token|sig|pass|pwd).*'
