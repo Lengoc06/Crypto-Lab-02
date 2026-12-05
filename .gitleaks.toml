@@ -1,0 +1,65 @@
+title = "Crypto-Lab-02 Gitleaks Config"
+
+# Kế thừa toàn bộ bộ rule mặc định của Gitleaks (AWS, GitHub, PEM keys, generic keys...)
+[extend]
+useDefault = true
+
+[[rules]]
+id = "lab02-hardcoded-jwt-secret"
+description = "Detected hardcoded JWT / HMAC signing secret in source or config"
+regex = '''(?i)\b(?:jwt|token|signing|hmac)[_-]?secret(?:[_-]?key)?\b\s*[:=]\s*["'][^"'\s]{8,}["']'''
+keywords = [
+    "jwt",
+    "token_secret",
+    "signing_secret",
+    "hmac_secret",
+]
+
+[[rules]]
+id = "lab02-hardcoded-crypto-key-or-iv"
+description = "Detected hardcoded AES/session/master key, IV, nonce, or pepper literal"
+regex = '''(?i)\b(?:(?:aes|master|session|enc(?:ryption)?|dec(?:ryption)?|secret|private|shared)[_-]?(?:key|iv|nonce)|(?:fixed|static|hardcoded)[_-]?(?:key|iv|nonce|salt|pepper)|password[_-]?pepper)\b\s*[:=]\s*["'][A-Za-z0-9+/=_-]{16,}["']'''
+keywords = [
+    "aes_key",
+    "master_key",
+    "session_key",
+    "encryption_key",
+    "secret_key",
+    "private_key",
+    "shared_key",
+    "aes_iv",
+    "fixed_iv",
+    "static_iv",
+    "password_pepper",
+]
+
+[[rules]]
+id = "lab02-hardcoded-hex-key-bytes"
+description = "Detected hardcoded byte array for cryptographic key, IV, nonce, or pepper"
+regex = '''(?i)\b(?:aes|master|session|secret|private|enc)[_-]?(?:key|iv|nonce|pepper)\b[^;=\n]{0,40}=\s*\{\s*(?:0x[0-9a-f]{2}\s*,\s*){15,}0x[0-9a-f]{2}\s*\}'''
+keywords = [
+    "key",
+    "iv",
+    "nonce",
+    "pepper",
+]
+
+[[rules]]
+id = "lab02-hardcoded-db-or-admin-password"
+description = "Detected hardcoded database or admin password literal"
+regex = '''(?i)\b(?:db|database|admin|root|default|master)[_-]?pass(?:word|wd)?\b\s*[:=]\s*["'][^"'\s]{6,}["']'''
+keywords = [
+    "db_pass",
+    "database_pass",
+    "admin_pass",
+    "root_pass",
+    "default_pass",
+    "master_pass",
+]
+
+[allowlist]
+description = "Allow security config files themselves; for known NIST test vectors in project_02_test/, add an inline '// gitleaks:allow' comment."
+paths = [
+    '''^\.gitleaks\.toml$''',
+    '''^\.github/semgrep/.*\.ya?ml$''',
+]

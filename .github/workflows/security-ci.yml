@@ -1,0 +1,118 @@
+name: C++ Security & Test CI
+
+# Gọn nhẹ & miễn phí 100% cho GitHub Private Repository (quota 2,000 phút/tháng):
+# - Chỉ 1 lần cài deps + build CMake duy nhất (tái dùng compile_commands.json cho Cppcheck).
+# - Chạy tự động trên mọi PR vào main/dev, khi merge vào main/dev, hoặc chạy tay (workflow_dispatch).
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build-test-sast:
+    name: Build, CTest, Sanitizers & Cppcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libssl-dev libsqlite3-dev cppcheck
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          openssl version
+          dpkg-query -W -f='${Package}: ${Version}\n' libssl-dev libsqlite3-dev
+
+      - name: Configure & Build (ASan + UBSan)
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wformat=2 -Wformat-security -Werror=format-security -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build -j$(nproc)
+
+      - name: Run CTest
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Run Cppcheck
+        run: |
+          cppcheck \
+            --project=build/compile_commands.json \
+            --enable=warning,performance,portability \
+            --inconclusive \
+            --error-exitcode=1 \
+            --suppress=missingIncludeSystem \
+            --suppress=unmatchedSuppression \
+            --suppress='*:*_deps/*' \
+            -i build
+
+  semgrep-crypto:
+    name: Crypto SAST (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Run Semgrep (C/C++ & Lab 02 Crypto Rules)
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/src" \
+            -w /src \
+            semgrep/semgrep \
+            semgrep scan \
+              --config .github/semgrep/crypto-lab02.yml \
+              --config p/c \
+              --error \
+              --metrics=off \
+              project_02_source
+
+  secret-and-deps:
+    name: Secret Leak & Library Security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Scan Secret Leaks (Gitleaks OSS CLI)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --verbose --config .gitleaks.toml
+
+      - name: Scan Library CVEs & Misconfig (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,misconfig'
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+
+      - name: Check CMake FetchContent Version Pinning
+        run: |
+          MATCHES=$(find . -maxdepth 3 \( -name "CMakeLists.txt" -o -name "*.cmake" \) -not -path "./build*" -exec grep -HnEi 'GIT_TAG[[:space:]]+(main|master|HEAD)([[:space:]]|$|\))' {} + || true)
+          if [ -n "$MATCHES" ]; then
+            echo "$MATCHES"
+            echo "ERROR: Phát hiện FetchContent dùng nhánh động (main/master/HEAD). Hãy pin tag/SHA cụ thể!"
+            exit 1
+          fi
+          echo "OK: FetchContent đã pin phiên bản cố định."
