@@ -1,0 +1,125 @@
+openapi: 3.0.3
+info:
+  title: Crypto-Lab-02 Secure Note Sharing API
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080/api/v1
+
+paths:
+  # --- MODULE AUTH (Giang) ---
+  /auth/register:
+    post:
+      summary: Đăng ký tài khoản mới
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, public_key]
+              properties:
+                username: { type: string }
+                password: { type: string }
+                public_key: { type: string, description: "Base64 X25519 public key" }
+      responses:
+        "201": { description: Đăng ký thành công }
+        "409": { description: Username đã tồn tại }
+
+  /auth/login:
+    post:
+      summary: Đăng nhập và nhận JWT
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Trả về access_token (JWT)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  expires_in: { type: integer }
+        "401": { description: Sai tài khoản hoặc mật khẩu }
+
+  /users/{username}/public-key:
+    get:
+      summary: Lấy public key X25519 của người nhận để thực hiện E2EE
+      responses:
+        "200": { description: Trả về public_key (Base64) }
+        "404": { description: Không tìm thấy user }
+
+  # --- MODULE NOTES (Giang + Nguyên Ngọc) ---
+  /notes:
+    post:
+      summary: Tải lên file ghi chú đã mã hóa AES-GCM từ client (Yêu cầu JWT)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, encrypted_payload_b64]
+              properties:
+                filename: { type: string, example: "secret.pdf" }
+                encrypted_payload_b64: { type: string, description: "Base64(nonce||ciphertext||tag)" }
+      responses:
+        "201": { description: Trả về note_id }
+        "401": { description: Chưa đăng nhập hoặc JWT không hợp lệ }
+    get:
+      summary: Liệt kê danh sách ghi chú của user hiện tại (Yêu cầu JWT)
+      responses:
+        "200": { description: Mảng metadata các ghi chú (note_id, filename, created_at) }
+
+  /notes/{note_id}:
+    get:
+      summary: Tải ciphertext ghi chú cá nhân (chỉ chủ sở hữu)
+      responses:
+        "200": { description: Trả về encrypted_payload_b64 và filename }
+        "403": { description: Không phải chủ sở hữu (chống IDOR) }
+        "404": { description: Không tìm thấy ghi chú }
+    delete:
+      summary: Xóa ghi chú và vô hiệu hóa mọi link chia sẻ liên quan (chỉ chủ sở hữu)
+      responses:
+        "204": { description: Đã xóa }
+        "403": { description: Không có quyền }
+
+  # --- MODULE SHARING & ACCESS CONTROL (Kiên) ---
+  /notes/{note_id}/share:
+    post:
+      summary: Tạo URL chia sẻ tạm thời hoặc chia sẻ E2EE (chỉ chủ sở hữu)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expires_in_seconds]
+              properties:
+                expires_in_seconds: { type: integer, example: 300 }
+                max_views: { type: integer, example: 1, description: "0 = không giới hạn" }
+                require_auth: { type: boolean, default: false }
+                recipient_username: { type: string, nullable: true, description: "Nếu chia sẻ E2EE" }
+                e2ee_ephemeral_pub_b64: { type: string, nullable: true }
+                wrapped_dek_b64: { type: string, nullable: true }
+      responses:
+        "201": { description: Trả về share_token và share_url }
+        "403": { description: Không phải chủ sở hữu }
+
+  /shares/{share_token}:
+    get:
+      summary: Truy cập ghi chú qua URL tạm thời
+      responses:
+        "200": { description: Trả về ciphertext + metadata E2EE (nếu có) }
+        "401": { description: Link yêu cầu đăng nhập (require_auth=true) }
+        "403": { description: Sai người nhận được chỉ định }
+        "410": { description: Link đã hết hạn, vượt quá max_views hoặc đã bị revoke }
+    delete:
+      summary: Hủy chia sẻ (Revoke) trước hạn (chỉ chủ sở hữu)
+      responses:
+        "204": { description: Đã hủy chia sẻ }
+        "403": { description: Không có quyền }
