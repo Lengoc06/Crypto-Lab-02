@@ -22,7 +22,7 @@ jobs:
     name: Build, CTest, Sanitizers & Cppcheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Dependencies
         run: |
@@ -64,7 +64,7 @@ jobs:
     name: Crypto SAST (Semgrep)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Run Semgrep (C/C++ & Lab 02 Crypto Rules)
         run: |
@@ -83,7 +83,7 @@ jobs:
     name: Secret Leak & Library Security
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
