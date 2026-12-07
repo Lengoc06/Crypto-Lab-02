@@ -54,6 +54,9 @@ target_include_directories(crypto_server_deps INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/project_02_source/include
 )
 target_compile_definitions(crypto_server_deps INTERFACE JWT_DISABLE_PICOJSON)
+if(WIN32)
+    target_compile_definitions(crypto_server_deps INTERFACE _WIN32_WINNT=0x0A00)
+endif()
 target_link_libraries(crypto_server_deps INTERFACE
     Threads::Threads
     OpenSSL::SSL
@@ -64,9 +67,18 @@ target_link_libraries(crypto_server_deps INTERFACE
     jwt-cpp::jwt-cpp
 )
 
+# --- Crypto Core Library ---
+add_library(crypto_core STATIC
+    project_02_source/src/crypto/CryptoCore.cpp
+)
+target_include_directories(crypto_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/project_02_source/include
+)
+target_link_libraries(crypto_core PUBLIC OpenSSL::Crypto)
+
 # --- Main Application ---
 add_executable(crypto_app project_02_source/src/main.cpp)
-target_link_libraries(crypto_app PRIVATE crypto_server_deps)
+target_link_libraries(crypto_app PRIVATE crypto_server_deps crypto_core)
 
 # --- Testing (CTest) ---
 enable_testing()
@@ -74,3 +86,7 @@ enable_testing()
 add_executable(test_db_schema project_02_test/test_db_schema.cpp)
 target_link_libraries(test_db_schema PRIVATE crypto_server_deps)
 add_test(NAME db_schema_and_server_stack COMMAND test_db_schema)
+
+add_executable(test_crypto_core project_02_test/test_crypto_core.cpp)
+target_link_libraries(test_crypto_core PRIVATE crypto_core)
+add_test(NAME crypto_core_tests COMMAND test_crypto_core)
