@@ -74,3 +74,26 @@ enable_testing()
 add_executable(test_db_schema project_02_test/test_db_schema.cpp)
 target_link_libraries(test_db_schema PRIVATE crypto_server_deps)
 add_test(NAME db_schema_and_server_stack COMMAND test_db_schema)
+
+# --- Access Control & Sharing Module ---
+add_library(crypto_access_control STATIC
+    project_02_source/src/access/token_utils_common.cpp
+    project_02_source/src/access/token_utils.cpp
+    project_02_source/src/access/access_policy.cpp
+    project_02_source/src/access/in_memory_share_store.cpp
+    project_02_source/src/access/sqlite_share_store.cpp
+    project_02_source/src/access/access_manager.cpp
+    project_02_source/src/access/share_cleanup_scheduler.cpp
+)
+target_include_directories(crypto_access_control PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/project_02_source/include
+)
+target_link_libraries(crypto_access_control PUBLIC
+    Threads::Threads
+    OpenSSL::Crypto
+    SQLite::SQLite3
+)
+
+add_executable(test_access_control project_02_test/test_access_control.cpp)
+target_link_libraries(test_access_control PRIVATE crypto_access_control)
+add_test(NAME access_control_and_sharing COMMAND test_access_control)
