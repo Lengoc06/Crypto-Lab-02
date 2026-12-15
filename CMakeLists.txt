@@ -112,3 +112,29 @@ target_link_libraries(crypto_access_control PUBLIC
 add_executable(test_access_control project_02_test/test_access_control.cpp)
 target_link_libraries(test_access_control PRIVATE crypto_access_control)
 add_test(NAME access_control_and_sharing COMMAND test_access_control)
+
+# --- Client Module ---
+add_library(crypto_client_lib STATIC
+    project_02_source/src/client/SessionManager.cpp
+    project_02_source/src/client/ApiClient.cpp
+    project_02_source/src/client/CliApp.cpp
+)
+target_include_directories(crypto_client_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/project_02_source/include
+)
+target_link_libraries(crypto_client_lib PUBLIC
+    crypto_core
+    Threads::Threads
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    nlohmann_json::nlohmann_json
+    httplib::httplib
+)
+if(WIN32)
+    target_compile_definitions(crypto_client_lib PUBLIC _WIN32_WINNT=0x0A00)
+endif()
+
+add_executable(crypto_client
+    project_02_source/src/client/client_main.cpp
+)
+target_link_libraries(crypto_client PRIVATE crypto_client_lib)

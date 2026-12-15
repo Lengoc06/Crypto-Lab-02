@@ -131,6 +131,11 @@ ApiResult ApiClient::register_user(const std::string& username,
     auto client = create_http_client();
     auto res = client.Post("/api/v1/auth/register", body, "application/json");
 
+    if (payload.contains("password") && payload["password"].is_string()) {
+        auto& pw_ref = payload["password"].get_ref<std::string&>();
+        crypto_lab02::crypto::CryptoCore::secure_zero(pw_ref.data(), pw_ref.size());
+        pw_ref.clear();
+    }
     crypto_lab02::crypto::CryptoCore::secure_zero(body.data(), body.size());
     body.clear();
 
@@ -176,6 +181,11 @@ ApiResult ApiClient::login(const std::string& username, const std::string& passw
     auto client = create_http_client();
     auto res = client.Post("/api/v1/auth/login", body, "application/json");
 
+    if (payload.contains("password") && payload["password"].is_string()) {
+        auto& pw_ref = payload["password"].get_ref<std::string&>();
+        crypto_lab02::crypto::CryptoCore::secure_zero(pw_ref.data(), pw_ref.size());
+        pw_ref.clear();
+    }
     crypto_lab02::crypto::CryptoCore::secure_zero(body.data(), body.size());
     body.clear();
 
