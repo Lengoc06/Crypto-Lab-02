@@ -138,3 +138,7 @@ add_executable(crypto_client
     project_02_source/src/client/client_main.cpp
 )
 target_link_libraries(crypto_client PRIVATE crypto_client_lib)
+
+add_executable(test_client project_02_test/test_client.cpp)
+target_link_libraries(test_client PRIVATE crypto_client_lib)
+add_test(NAME client_module_tests COMMAND test_client)
