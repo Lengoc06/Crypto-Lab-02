@@ -354,9 +354,8 @@ void TuiApp::on_login_submit() {
         return;
     }
 
-    auto& token_ref = res.data["access_token"].get_ref<std::string&>();
-    std::string jwt_token = std::move(token_ref);
-    wipe_string(token_ref);
+    std::string jwt_token = res.data["access_token"].get<std::string>();
+    wipe_string(res.data["access_token"].get_ref<std::string&>());
 
     std::string public_key_b64;
     crypto_lab02::crypto::SecureBytes private_key;
@@ -367,8 +366,9 @@ void TuiApp::on_login_submit() {
                                                         key_it->second.private_key.size());
     }
 
-    session_.set_session(username, std::move(jwt_token), std::move(public_key_b64),
+    session_.set_session(username, jwt_token, std::move(public_key_b64),
                          std::move(private_key));
+    wipe_string(jwt_token);
     nav_index_ = 0;
     screen_index_ = 1;
     refresh_notes(false);
@@ -630,7 +630,7 @@ void TuiApp::on_create_share_for_selected_note() {
             share_base_url = res.data["share_url"].get<std::string>();
             const std::size_t hash_pos = share_base_url.find('#');
             if (hash_pos != std::string::npos) {
-                share_base_url = share_base_url.substr(0, hash_pos);
+                share_base_url.resize(hash_pos);
             }
         }
         std::string dek_b64url =

@@ -1,0 +1,4 @@
+# False positives on C++ variable names in mock share creation (no real secrets)
+85ab6b38ebf7a7bfe74bf50671ca31f3b18987d6:project_02_source/src/client/ApiClient.cpp:generic-api-key:647
+85ab6b38ebf7a7bfe74bf50671ca31f3b18987d6:project_02_source/src/client/ApiClient.cpp:generic-api-key:648
+
