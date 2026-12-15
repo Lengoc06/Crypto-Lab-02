@@ -38,6 +38,10 @@ private:
     void handle_register();
     void handle_login();
     void handle_logout();
+    void handle_upload_note();
+    void handle_list_notes();
+    void handle_download_note();
+    void handle_delete_note();
 
     bool read_line(const std::string& prompt, std::string& out_value);
     std::string read_password_masked(const std::string& prompt);

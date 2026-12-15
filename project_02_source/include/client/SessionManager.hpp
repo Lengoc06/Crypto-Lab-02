@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 
 #include "crypto/CryptoCore.h"
 
@@ -8,8 +9,9 @@ namespace crypto_lab02::client {
 
 /**
  * Manages the active client session strictly in RAM.
- * Sensitive material (JWT token and X25519 private key) is cleansed on clear()
- * and destruction, and is never written to disk or stdout/stderr.
+ * Sensitive material (JWT token, X25519 private key, and per-note DEKs) is
+ * cleansed on clear() and destruction, and is never written to disk or
+ * stdout/stderr.
  */
 class SessionManager {
 public:
@@ -34,6 +36,12 @@ public:
     const std::string& public_key_b64() const noexcept;
     const crypto_lab02::crypto::SecureBytes& private_key() const noexcept;
 
+    void store_note_dek(const std::string& note_id, crypto_lab02::crypto::SecureBytes dek);
+    const crypto_lab02::crypto::SecureBytes* find_note_dek(
+        const std::string& note_id) const noexcept;
+    bool has_note_dek(const std::string& note_id) const noexcept;
+    void remove_note_dek(const std::string& note_id) noexcept;
+
     void clear() noexcept;
 
 private:
@@ -41,7 +49,7 @@ private:
     std::string jwt_token_;
     std::string public_key_b64_;
     crypto_lab02::crypto::SecureBytes private_key_;
+    std::unordered_map<std::string, crypto_lab02::crypto::SecureBytes> note_deks_;
 };
 
 }  // namespace crypto_lab02::client
-
