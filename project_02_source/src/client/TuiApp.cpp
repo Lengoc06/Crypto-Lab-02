@@ -289,11 +289,15 @@ void TuiApp::refresh_notes(bool announce_status) {
                 continue;
             }
             NoteListItem note;
-            note.note_id =
-                item.contains("note_id") ? json_id_to_string(item["note_id"]) : "(unknown)";
-            note.filename = (item.contains("filename") && item["filename"].is_string())
-                                ? item["filename"].get<std::string>()
-                                : "(unnamed)";
+            note.note_id = item.contains("note_id")
+                               ? json_id_to_string(item["note_id"])
+                               : (item.contains("id") ? json_id_to_string(item["id"]) : "(unknown)");
+            note.filename =
+                (item.contains("filename") && item["filename"].is_string())
+                    ? item["filename"].get<std::string>()
+                    : ((item.contains("original_filename") && item["original_filename"].is_string())
+                           ? item["original_filename"].get<std::string>()
+                           : "(unnamed)");
             note.created_at = (item.contains("created_at") && item["created_at"].is_string())
                                   ? item["created_at"].get<std::string>()
                                   : "";
@@ -620,6 +624,15 @@ void TuiApp::on_create_share_for_selected_note() {
         }
 
         const std::string token = res.data["share_token"].get<std::string>();
+        std::string share_base_url = make_base_url() + "/share/" + token;
+        if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
+            !res.data["share_url"].get<std::string>().empty()) {
+            share_base_url = res.data["share_url"].get<std::string>();
+            const std::size_t hash_pos = share_base_url.find('#');
+            if (hash_pos != std::string::npos) {
+                share_base_url = share_base_url.substr(0, hash_pos);
+            }
+        }
         std::string dek_b64url =
             crypto_lab02::crypto::CryptoCore::base64url_encode(dek_ptr->data(), dek_ptr->size());
 
@@ -627,7 +640,7 @@ void TuiApp::on_create_share_for_selected_note() {
         last_share_kind_ =
             req.require_auth ? "Auth Link (#key= stays local)" : "Public Link (#key= stays local)";
         last_share_token_ = token;
-        last_share_url_ = make_base_url() + "/share/" + token + "#key=" + dek_b64url;
+        last_share_url_ = share_base_url + "#key=" + dek_b64url;
         revoke_token_input_ = token;
         wipe_string(dek_b64url);
 
@@ -648,14 +661,21 @@ void TuiApp::on_create_share_for_selected_note() {
         format_share_error("Fetch recipient public key", pub_res);
         return;
     }
-    if (!pub_res.data.is_object() || !pub_res.data.contains("public_key") ||
-        !pub_res.data["public_key"].is_string()) {
+    std::string pub_key_b64;
+    if (pub_res.data.is_object()) {
+        if (pub_res.data.contains("public_key") && pub_res.data["public_key"].is_string()) {
+            pub_key_b64 = pub_res.data["public_key"].get<std::string>();
+        } else if (pub_res.data.contains("dh_public_key_b64") &&
+                   pub_res.data["dh_public_key_b64"].is_string()) {
+            pub_key_b64 = pub_res.data["dh_public_key_b64"].get<std::string>();
+        }
+    }
+    if (pub_key_b64.empty()) {
         set_status(StatusLevel::Error, "Server response missing recipient public_key.");
         return;
     }
 
-    const auto pub_bytes_opt = crypto_lab02::crypto::CryptoCore::base64_decode(
-        pub_res.data["public_key"].get<std::string>());
+    const auto pub_bytes_opt = crypto_lab02::crypto::CryptoCore::base64_decode(pub_key_b64);
     if (!pub_bytes_opt.has_value() ||
         pub_bytes_opt->size() != crypto_lab02::crypto::X25519_KEY_SIZE) {
         set_status(StatusLevel::Error, "Recipient X25519 public key is invalid.");
@@ -688,10 +708,15 @@ void TuiApp::on_create_share_for_selected_note() {
     }
 
     const std::string token = res.data["share_token"].get<std::string>();
+    std::string share_display_url = make_base_url() + "/share/" + token;
+    if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
+        !res.data["share_url"].get<std::string>().empty()) {
+        share_display_url = res.data["share_url"].get<std::string>();
+    }
     wipe_string(last_share_url_);
     last_share_kind_ = "E2EE Share for '" + recipient + "'";
     last_share_token_ = token;
-    last_share_url_ = make_base_url() + "/share/" + token;
+    last_share_url_ = share_display_url;
     revoke_token_input_ = token;
 
     set_status(StatusLevel::Success,
@@ -864,6 +889,9 @@ void TuiApp::on_open_share_submit() {
 }
 
 void TuiApp::on_logout() {
+    if (session_.is_authenticated()) {
+        (void)api_client_.logout(session_.jwt_token());
+    }
     clear_sensitive_ui_buffers();
     session_.clear();
     notes_.clear();

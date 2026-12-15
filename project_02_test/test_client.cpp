@@ -142,7 +142,14 @@ void test_parse_share_url() {
     require_true(decoded_dek.has_value() && CryptoCore::constant_time_equals(dek, *decoded_dek),
                  "Decoded DEK from #key= must match original DEK");
 
-    // 2. URL with query string and multiple fragment parameters
+    // 2. URL with /api/v1/shares/<token> path (server-and-db-spec.md) and multiple fragment params
+    const std::string api_share_url =
+        "http://127.0.0.1:8080/api/v1/shares/tok_API_456#key=" + dek_b64url;
+    const auto parsed_api_url = CliApp::parse_share_url(api_share_url);
+    require_true(parsed_api_url.has_value() && parsed_api_url->token == "tok_API_456" &&
+                     parsed_api_url->key_b64url == dek_b64url,
+                 "/api/v1/shares/<token>#key= format must parse");
+
     const std::string complex_url =
         "https://notes.local/share/tok_XYZ?dl=1#foo=bar&key=" + dek_b64url + "&baz=9";
     const auto parsed_complex = CliApp::parse_share_url(complex_url);
@@ -186,6 +193,10 @@ void test_api_client_mock_auth_and_note_roundtrip() {
         CryptoCore::base64_encode(alice_kp->public_key.data(), alice_kp->public_key.size());
     const std::string bob_pub =
         CryptoCore::base64_encode(bob_kp->public_key.data(), bob_kp->public_key.size());
+
+    const ApiResult short_user = api.register_user("ab", "Pass1234", alice_pub);
+    require_true(!short_user.ok && short_user.status_code == 400,
+                 "Username shorter than 3 chars must return 400");
 
     const ApiResult reg_alice = api.register_user("alice", "AlicePass!123", alice_pub);
     require_true(reg_alice.ok && reg_alice.status_code == 201, "Alice registration must return 201");
@@ -300,6 +311,13 @@ void test_api_client_mock_auth_and_note_roundtrip() {
     const ApiResult dl_after_del = api.download_note(alice_jwt, note_id);
     require_true(!dl_after_del.ok && dl_after_del.status_code == 404,
                  "Downloading deleted note must return 404");
+
+    // Logout revokes JWT session (server-and-db-spec.md POST /api/v1/auth/logout)
+    const ApiResult logout_res = api.logout(alice_jwt);
+    require_true(logout_res.ok && logout_res.status_code == 204, "logout must return 204");
+    const ApiResult list_after_logout = api.list_notes(alice_jwt);
+    require_true(!list_after_logout.ok && list_after_logout.status_code == 401,
+                 "Revoked JWT after logout must return 401");
 }
 
 void test_api_client_mock_sharing_e2ee_and_errors() {

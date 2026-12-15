@@ -559,6 +559,9 @@ void CliApp::handle_login() {
 }
 
 void CliApp::handle_logout() {
+    if (session_.is_authenticated()) {
+        (void)api_client_.logout(session_.jwt_token());
+    }
     session_.clear();
     out_ << "Logged out. Session cleared from memory.\n";
 }
@@ -658,11 +661,15 @@ void CliApp::handle_list_notes() {
             continue;
         }
         const std::string note_id =
-            item.contains("note_id") ? json_id_to_string(item["note_id"]) : "(unknown)";
+            item.contains("note_id")
+                ? json_id_to_string(item["note_id"])
+                : (item.contains("id") ? json_id_to_string(item["id"]) : "(unknown)");
         const std::string filename =
             (item.contains("filename") && item["filename"].is_string())
                 ? item["filename"].get<std::string>()
-                : "(unnamed)";
+                : ((item.contains("original_filename") && item["original_filename"].is_string())
+                       ? item["original_filename"].get<std::string>()
+                       : "(unnamed)");
         const std::string created_at =
             (item.contains("created_at") && item["created_at"].is_string())
                 ? item["created_at"].get<std::string>()
@@ -851,9 +858,18 @@ void CliApp::handle_share_note() {
         }
 
         const std::string share_token = res.data["share_token"].get<std::string>();
+        std::string share_base_url = make_base_url() + "/share/" + share_token;
+        if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
+            !res.data["share_url"].get<std::string>().empty()) {
+            share_base_url = res.data["share_url"].get<std::string>();
+            const std::size_t hash_pos = share_base_url.find('#');
+            if (hash_pos != std::string::npos) {
+                share_base_url = share_base_url.substr(0, hash_pos);
+            }
+        }
         std::string dek_b64url = crypto_lab02::crypto::CryptoCore::base64url_encode(
             dek_ptr->data(), dek_ptr->size());
-        std::string full_url = make_base_url() + "/share/" + share_token + "#key=" + dek_b64url;
+        std::string full_url = share_base_url + "#key=" + dek_b64url;
 
         out_ << "Share link created (key stays in URL fragment and was NOT sent to server):\n"
              << "  Share Token : " << share_token << "\n"
@@ -880,14 +896,21 @@ void CliApp::handle_share_note() {
         print_share_error("Fetch recipient public key", pub_res);
         return;
     }
-    if (!pub_res.data.is_object() || !pub_res.data.contains("public_key") ||
-        !pub_res.data["public_key"].is_string()) {
+    std::string pub_key_b64;
+    if (pub_res.data.is_object()) {
+        if (pub_res.data.contains("public_key") && pub_res.data["public_key"].is_string()) {
+            pub_key_b64 = pub_res.data["public_key"].get<std::string>();
+        } else if (pub_res.data.contains("dh_public_key_b64") &&
+                   pub_res.data["dh_public_key_b64"].is_string()) {
+            pub_key_b64 = pub_res.data["dh_public_key_b64"].get<std::string>();
+        }
+    }
+    if (pub_key_b64.empty()) {
         out_ << "Error: Server response missing recipient public_key.\n";
         return;
     }
 
-    const auto pub_bytes_opt = crypto_lab02::crypto::CryptoCore::base64_decode(
-        pub_res.data["public_key"].get<std::string>());
+    const auto pub_bytes_opt = crypto_lab02::crypto::CryptoCore::base64_decode(pub_key_b64);
     if (!pub_bytes_opt.has_value() ||
         pub_bytes_opt->size() != crypto_lab02::crypto::X25519_KEY_SIZE) {
         out_ << "Error: Recipient public key is invalid.\n";
@@ -920,9 +943,14 @@ void CliApp::handle_share_note() {
     }
 
     const std::string share_token = res.data["share_token"].get<std::string>();
+    std::string share_display_url = make_base_url() + "/share/" + share_token;
+    if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
+        !res.data["share_url"].get<std::string>().empty()) {
+        share_display_url = res.data["share_url"].get<std::string>();
+    }
     out_ << "E2EE share created for recipient '" << recipient << "':\n"
          << "  Share Token : " << share_token << "\n"
-         << "  Share URL   : " << make_base_url() << "/share/" << share_token << "\n";
+         << "  Share URL   : " << share_display_url << "\n";
 }
 
 void CliApp::handle_open_share_link() {

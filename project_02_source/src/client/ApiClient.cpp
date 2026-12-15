@@ -195,6 +195,14 @@ ApiResult ApiClient::register_user(const std::string& username,
                 nlohmann::json{{"error", "username, password, and public_key are required"}},
             };
         }
+        if (username.size() < 3 || username.size() > 64) {
+            return ApiResult{
+                false,
+                400,
+                "username length must be between 3 and 64 characters",
+                nlohmann::json{{"error", "username length must be between 3 and 64 characters"}},
+            };
+        }
 
         if (mock_users_.find(username) != mock_users_.end()) {
             return ApiResult{
@@ -293,6 +301,35 @@ ApiResult ApiClient::login(const std::string& username, const std::string& passw
     body.clear();
 
     return parse_http_result(res, "Login failed");
+}
+
+ApiResult ApiClient::logout(const std::string& jwt_token) {
+    if (jwt_token.empty()) {
+        return ApiResult{
+            false,
+            401,
+            "Unauthorized: missing JWT",
+            nlohmann::json{{"error", "Unauthorized"}},
+        };
+    }
+
+    if (config_.mock_mode) {
+        const auto it = mock_tokens_.find(jwt_token);
+        if (it == mock_tokens_.end()) {
+            return ApiResult{
+                false,
+                401,
+                "Unauthorized: invalid or already revoked JWT",
+                nlohmann::json{{"error", "Unauthorized"}},
+            };
+        }
+        mock_tokens_.erase(it);
+        return ApiResult{true, 204, "", nlohmann::json::object()};
+    }
+
+    auto client = create_http_client();
+    auto res = client.Post("/api/v1/auth/logout", make_auth_headers(jwt_token), "", "application/json");
+    return parse_http_result(res, "Logout failed");
 }
 
 ApiResult ApiClient::get_user_public_key(const std::string& username,

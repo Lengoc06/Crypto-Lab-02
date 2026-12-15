@@ -46,6 +46,8 @@ public:
 
     ApiResult login(const std::string& username, const std::string& password);
 
+    ApiResult logout(const std::string& jwt_token);
+
     ApiResult get_user_public_key(const std::string& username,
                                   const std::string& jwt_token = "");
 
