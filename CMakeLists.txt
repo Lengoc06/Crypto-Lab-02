@@ -142,3 +142,30 @@ target_link_libraries(crypto_client PRIVATE crypto_client_lib)
 add_executable(test_client project_02_test/test_client.cpp)
 target_link_libraries(test_client PRIVATE crypto_client_lib)
 add_test(NAME client_module_tests COMMAND test_client)
+
+# --- TUI Client Module (FTXUI v5.0.0) ---
+option(BUILD_TUI "Build FTXUI terminal UI client" ON)
+if(BUILD_TUI)
+    set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        ftxui
+        GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
+        GIT_TAG        v5.0.0
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(ftxui)
+
+    add_executable(crypto_tui
+        project_02_source/src/client/TuiApp.cpp
+        project_02_source/src/client/tui_main.cpp
+    )
+    target_link_libraries(crypto_tui PRIVATE
+        crypto_client_lib
+        ftxui::screen
+        ftxui::dom
+        ftxui::component
+    )
+endif()

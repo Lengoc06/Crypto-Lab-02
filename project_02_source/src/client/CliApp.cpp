@@ -255,15 +255,27 @@ std::optional<ParsedShareUrl> CliApp::parse_share_url(const std::string& url) {
         before_hash = before_hash.substr(0, query_pos);
     }
 
-    // Strip trailing slashes
-    while (!before_hash.empty() && before_hash.back() == '/') {
-        before_hash.pop_back();
+    if (before_hash.empty() || before_hash.back() == '/') {
+        return std::nullopt;
     }
 
     std::string token = before_hash;
-    const std::size_t slash_pos = before_hash.rfind('/');
-    if (slash_pos != std::string::npos) {
+    const std::size_t scheme_pos = before_hash.find("://");
+    if (scheme_pos != std::string::npos) {
+        const std::size_t path_start = before_hash.find('/', scheme_pos + 3);
+        if (path_start == std::string::npos) {
+            return std::nullopt;
+        }
+        const std::size_t slash_pos = before_hash.rfind('/');
         token = before_hash.substr(slash_pos + 1);
+        if (token == "share" || token == "shares") {
+            return std::nullopt;
+        }
+    } else {
+        const std::size_t slash_pos = before_hash.rfind('/');
+        if (slash_pos != std::string::npos) {
+            token = before_hash.substr(slash_pos + 1);
+        }
     }
 
     if (token.empty()) {
