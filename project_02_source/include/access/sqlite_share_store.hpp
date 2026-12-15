@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -16,6 +17,8 @@ namespace crypto_lab02::access {
 class SqliteShareStore final : public IShareStore {
 public:
     explicit SqliteShareStore(sqlite3* db);
+    SqliteShareStore(sqlite3* db, std::mutex& connection_mutex,
+                     std::function<std::int64_t()> clock);
 
     SqliteShareStore(const SqliteShareStore&) = delete;
     SqliteShareStore& operator=(const SqliteShareStore&) = delete;
@@ -50,7 +53,9 @@ private:
         const std::string& username) const;
 
     sqlite3* db_ = nullptr;
-    mutable std::mutex mutex_;
+    std::mutex local_mutex_;
+    std::mutex& mutex_;
+    std::function<std::int64_t()> clock_;
 };
 
 }  // namespace crypto_lab02::access

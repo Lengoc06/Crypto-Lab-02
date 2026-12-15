@@ -46,7 +46,7 @@ flowchart TD
 ## 3. Chi tiết 3 Job trong Pipeline
 
 ### Job 1: `build-test-sast` — Build, CTest, Sanitizers & Cppcheck
-- **Cài đặt & ghi log phiên bản:** cài `cmake`, `g++`, `libssl-dev`, `libsqlite3-dev`, `cppcheck` và in phiên bản `g++`, `cmake`, `openssl`, `libssl-dev`, `libsqlite3-dev` ra log (tiện lấy số liệu cho **Mục 2.2 Báo cáo Lab 02**).
+- **Cài đặt & ghi log phiên bản:** cài CMake `4.5.1` qua môi trường Python riêng, cùng `g++`, Make, Perl và Cppcheck. Log ghi phiên bản `g++` và CMake. Các thư viện dùng các bản release đã khóa trong CMake (tiện lấy số liệu cho **Mục 2.2 Báo cáo Lab 02**).
 - **Biên dịch với Sanitizers & cảnh báo bảo mật:**
   - `-Wall -Wextra -Wformat=2 -Wformat-security -Werror=format-security`
   - `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`
@@ -64,7 +64,7 @@ Chạy container `semgrep/semgrep` (`semgrep scan --error --metrics=off`, không
 | `lab02-forbid-aes-ecb` | Dùng `EVP_aes_*_ecb` / `AES_ecb_encrypt` | Dùng `EVP_aes_256_gcm()` (AEAD) |
 | `lab02-forbid-weak-hash-md5-sha1` | Dùng `MD5`, `SHA-1` | `Argon2id` / `scrypt` / `PBKDF2` (mật khẩu), `SHA-256` |
 | `lab02-forbid-insecure-rng` | Dùng `rand()`, `srand()`, `random()` | `RAND_bytes()` (CSPRNG của OpenSSL) |
-| `lab02-forbid-deprecated-openssl-lowlevel` | API OpenSSL 1.x cũ (`AES_encrypt`, `DH_new`...) | OpenSSL 3 `EVP_CIPHER_*` và `EVP_PKEY_*` |
+| `lab02-forbid-deprecated-openssl-lowlevel` | API OpenSSL 1.x cũ (`AES_encrypt`, `DH_new`...) | OpenSSL 4.1.1 `EVP_CIPHER_*` và `EVP_PKEY_*` |
 | `lab02-forbid-unsafe-c-string` | `strcpy`, `strcat`, `sprintf`, `gets` | `std::string`, `snprintf` |
 | `lab02-forbid-shell-exec` | `system`, `popen` | Dùng API C++ gốc |
 | `lab02-insecure-zeroize-memset` | Dùng `memset(..., 0, ...)` xóa key/password | `OPENSSL_cleanse()` / `explicit_bzero()` |
