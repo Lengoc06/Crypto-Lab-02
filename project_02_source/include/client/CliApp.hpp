@@ -1,6 +1,7 @@
 #pragma once
 
 #include <iostream>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -10,6 +11,11 @@
 #include "crypto/CryptoCore.h"
 
 namespace crypto_lab02::client {
+
+struct ParsedShareUrl {
+    std::string token;
+    std::string key_b64url;
+};
 
 class CliApp {
 public:
@@ -22,6 +28,8 @@ public:
     CliApp& operator=(const CliApp&) = delete;
 
     int run();
+
+    static std::optional<ParsedShareUrl> parse_share_url(const std::string& url);
 
 private:
     struct LocalKeyRecord {
@@ -41,8 +49,13 @@ private:
     void handle_upload_note();
     void handle_list_notes();
     void handle_download_note();
+    void handle_share_note();
+    void handle_revoke_share();
     void handle_delete_note();
+    void handle_open_share_link();
 
+    void print_share_error(const std::string& action, const ApiResult& res) const;
+    std::string make_base_url() const;
     bool read_line(const std::string& prompt, std::string& out_value);
     std::string read_password_masked(const std::string& prompt);
 
@@ -55,4 +68,3 @@ private:
 };
 
 }  // namespace crypto_lab02::client
-
