@@ -19,3 +19,8 @@ cmake-build-*/
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+.venv/
+/lab-data/
+*.vault
+*.vault.lock
