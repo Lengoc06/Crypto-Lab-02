@@ -73,6 +73,66 @@ add_executable(test_crypto_core project_02_test/test_crypto_core.cpp)
 target_link_libraries(test_crypto_core PRIVATE crypto_core)
 add_test(NAME crypto_core_tests COMMAND test_crypto_core)
 
+add_executable(test_access_control project_02_test/test_access_control.cpp)
+target_link_libraries(test_access_control PRIVATE crypto_access_control)
+add_test(NAME access_control_and_sharing COMMAND test_access_control)
+
+# --- Client Module ---
+add_library(crypto_client_lib STATIC
+    project_02_source/src/client/SessionManager.cpp
+    project_02_source/src/client/ApiClient.cpp
+    project_02_source/src/client/CliApp.cpp
+)
+target_include_directories(crypto_client_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/project_02_source/include
+)
+target_link_libraries(crypto_client_lib PUBLIC
+    crypto_core
+    Threads::Threads
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    nlohmann_json::nlohmann_json
+    httplib::httplib
+)
+if(WIN32)
+    target_compile_definitions(crypto_client_lib PUBLIC _WIN32_WINNT=0x0A00)
+endif()
+
+add_executable(crypto_client
+    project_02_source/src/client/client_main.cpp
+)
+target_link_libraries(crypto_client PRIVATE crypto_client_lib)
+
+add_executable(test_client project_02_test/test_client.cpp)
+target_link_libraries(test_client PRIVATE crypto_client_lib)
+add_test(NAME client_module_tests COMMAND test_client)
+
+# --- TUI Client Module (FTXUI v5.0.0) ---
+option(BUILD_TUI "Build FTXUI terminal UI client" ON)
+if(BUILD_TUI)
+    set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        ftxui
+        GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
+        GIT_TAG        v5.0.0
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(ftxui)
+
+    add_executable(crypto_tui
+        project_02_source/src/client/TuiApp.cpp
+        project_02_source/src/client/tui_main.cpp
+    )
+    target_link_libraries(crypto_tui PRIVATE
+        crypto_client_lib
+        ftxui::screen
+        ftxui::dom
+        ftxui::component
+    )
+endif()
 add_executable(test_server_api project_02_test/test_server_api.cpp)
 target_link_libraries(test_server_api PRIVATE crypto_server)
 add_test(NAME server_api COMMAND test_server_api)
