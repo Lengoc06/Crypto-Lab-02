@@ -27,11 +27,12 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ libssl-dev libsqlite3-dev cppcheck
+          sudo apt-get install -y g++ make perl python3-venv cppcheck
+          python3 -m venv "$RUNNER_TEMP/lab02-tools"
+          "$RUNNER_TEMP/lab02-tools/bin/python" -m pip install cmake==4.5.1
+          printf '%s\n' "$RUNNER_TEMP/lab02-tools/bin" >> "$GITHUB_PATH"
           g++ --version | head -n 1
-          cmake --version | head -n 1
-          openssl version
-          dpkg-query -W -f='${Package}: ${Version}\n' libssl-dev libsqlite3-dev
+          "$RUNNER_TEMP/lab02-tools/bin/cmake" --version
 
       - name: Configure & Build (ASan + UBSan)
         run: |

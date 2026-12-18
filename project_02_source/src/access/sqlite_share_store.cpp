@@ -1,5 +1,6 @@
 #include "access/sqlite_share_store.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -178,7 +179,11 @@ constexpr const char* kSelectShareColumnsSql =
 
 }  // namespace
 
-SqliteShareStore::SqliteShareStore(sqlite3* db) : db_(db) {}
+SqliteShareStore::SqliteShareStore(sqlite3* db) : db_(db), mutex_(local_mutex_) {}
+
+SqliteShareStore::SqliteShareStore(sqlite3* db, std::mutex& connection_mutex,
+                                   std::function<std::int64_t()> clock)
+    : db_(db), mutex_(connection_mutex), clock_(std::move(clock)) {}
 
 std::optional<std::string> SqliteShareStore::resolve_user_id_by_username_locked(
     const std::string& username) const {
@@ -239,7 +244,8 @@ bool SqliteShareStore::insert_share(const ShareRecord& record) {
         "dh_sender_ephemeral_pub_b64, dh_kdf_salt_b64, "
         "wrapped_key_ciphertext_b64, wrapped_key_iv_b64, wrapped_key_tag_b64, "
         "created_at) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18);";
+        "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 "
+        "WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?2 AND owner_id = ?3);";
 
     const UniqueStmt stmt = prepare_stmt(db_, kInsertSql);
     if (!stmt) {
@@ -275,7 +281,7 @@ bool SqliteShareStore::insert_share(const ShareRecord& record) {
         return false;
     }
 
-    return sqlite3_step(stmt.get()) == SQLITE_DONE;
+    return sqlite3_step(stmt.get()) == SQLITE_DONE && sqlite3_changes(db_) == 1;
 }
 
 std::optional<ShareRecord> SqliteShareStore::find_by_token_hash(
@@ -334,6 +340,9 @@ AtomicConsumeOutcome SqliteShareStore::atomic_consume_by_token_hash(
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+    if (clock_) {
+        now_utc = std::max(now_utc, clock_());
+    }
 
     constexpr const char* kConsumeSql =
         "UPDATE share_links "
