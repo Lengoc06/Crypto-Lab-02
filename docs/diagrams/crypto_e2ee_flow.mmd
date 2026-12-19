@@ -1,0 +1,42 @@
+sequenceDiagram
+    autonumber
+    actor Alice as Nguoi gui (Alice)
+    participant Srv as Server (SQLite: users, share_links, dh_sessions)
+    actor Bob as Nguoi nhan (Bob)
+
+    rect rgb(240, 248, 255)
+        Note over Alice,Bob: Nhanh A - Envelope Encryption bat dong bo (Ephemeral-Static X25519 qua share_links)
+        Alice->>Srv: GET /api/v1/users/bob/public-key (Bearer JWT)
+        Srv-->>Alice: 200 OK (pk_Bob X25519 32B Base64)
+        Alice->>Alice: Sinh cap khoa tam (eph_sk_A, eph_pk_A) & salt 32B ngau nhien
+        Alice->>Alice: shared_secret = X25519(eph_sk_A, pk_Bob) [kiem tra khac 0 RFC 7748]
+        Alice->>Alice: OPENSSL_cleanse(eph_sk_A) ngay sau khi tinh shared_secret
+        Alice->>Alice: session_key = HKDF-SHA256(shared_secret, salt, "crypto-lab-02-e2ee", 32B)
+        Alice->>Alice: OPENSSL_cleanse(shared_secret) ngay sau khi dan xuat
+        Alice->>Alice: wrapped_dek = AES-256-GCM(DEK, session_key, nonce_12B)
+        Alice->>Alice: OPENSSL_cleanse(session_key) ngay sau khi boc DEK
+        Alice->>Srv: POST /api/v1/notes/{id}/share (WrappedDekPackage + recipient=bob)
+        Srv-->>Alice: 201 Created (share_token, share_url)
+        Alice-->>Bob: Gui share_url (KHONG chua DEK hay khoa phien)
+        Bob->>Srv: GET /api/v1/shares/{token} (Bearer JWT cua Bob)
+        Srv-->>Bob: 200 OK (ciphertext .enc + eph_pk_A, salt, wrapped_dek)
+        Bob->>Bob: shared_secret = X25519(sk_Bob, eph_pk_A)
+        Bob->>Bob: session_key = HKDF-SHA256(shared_secret, salt, "crypto-lab-02-e2ee", 32B)
+        Bob->>Bob: OPENSSL_cleanse(shared_secret)
+        Bob->>Bob: DEK = AES-256-GCM-Decrypt(wrapped_dek, session_key) -> SecureBytes
+        Bob->>Bob: OPENSSL_cleanse(session_key)
+        Bob->>Bob: Giai ma tep .enc bang DEK (Verify-Before-Write) roi OPENSSL_cleanse(DEK)
+    end
+
+    rect rgb(248, 244, 255)
+        Note over Alice,Bob: Nhanh B - Trao doi khoa tuong tac 2 chieu (Ephemeral-Ephemeral X25519 qua dh_sessions)
+        Alice->>Alice: Sinh cap khoa tam (eph_sk_A, eph_pk_A)
+        Alice->>Srv: Khoi tao phien dh_sessions (initiator_pub_b64 = eph_pk_A, expires_at)
+        Bob->>Srv: Nhan eph_pk_A & sinh (eph_sk_B, eph_pk_B), gui responder_pub_b64
+        Alice->>Alice: shared_secret = X25519(eph_sk_A, eph_pk_B) -> session_key (HKDF-SHA256)
+        Bob->>Bob: shared_secret = X25519(eph_sk_B, eph_pk_A) -> session_key (HKDF-SHA256)
+        Alice->>Alice: Ma hoa truc tiep tep bang session_key (AES-256-GCM)
+        Bob->>Bob: Giai ma truc tiep tep bang session_key (AES-256-GCM)
+        Alice->>Alice: OPENSSL_cleanse(eph_sk_A, shared_secret, session_key)
+        Bob->>Bob: OPENSSL_cleanse(eph_sk_B, shared_secret, session_key)
+    end

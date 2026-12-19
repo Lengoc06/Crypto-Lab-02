@@ -1,7 +1,9 @@
 #include "server/application.hpp"
 #include "local_file_lock.hpp"
 
+#if !defined(_WIN32)
 #include <sys/stat.h>
+#endif
 
 #include <charconv>
 #include <cstdlib>
@@ -37,7 +39,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
+#if !defined(_WIN32)
         umask(S_IRWXG | S_IRWXO);
+#endif
         const std::filesystem::path directory = argc >= 2 ? argv[1] : "lab-data";
         std::filesystem::create_directories(directory);
         const crypto_lab02::LocalFileLock lock(directory / "server.lock");

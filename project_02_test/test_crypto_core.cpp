@@ -1,4 +1,5 @@
 #include "crypto/CryptoCore.h"
+#include "crypto/password_kdf.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,6 +36,39 @@ void require_true(bool condition, const std::string& message) {
 
 Bytes to_bytes(std::string_view text) {
     return Bytes(text.begin(), text.end());
+}
+
+Bytes hex_to_bytes(std::string_view hex) {
+    require_true((hex.size() % 2) == 0, "Hex string length must be even");
+    auto nibble = [](char ch) -> std::uint8_t {
+        if (ch >= '0' && ch <= '9') {
+            return static_cast<std::uint8_t>(ch - '0');
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return static_cast<std::uint8_t>(ch - 'a' + 10);
+        }
+        if (ch >= 'A' && ch <= 'F') {
+            return static_cast<std::uint8_t>(ch - 'A' + 10);
+        }
+        require_true(false, "Invalid hex digit");
+        return 0;
+    };
+    Bytes out;
+    out.reserve(hex.size() / 2);
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        out.push_back(static_cast<std::uint8_t>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    }
+    return out;
+}
+
+void assert_single_file_in_dir(const std::filesystem::path& dir,
+                               const std::filesystem::path& expected_only_file,
+                               const std::string& reason) {
+    std::vector<std::filesystem::path> entries;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        entries.push_back(entry.path());
+    }
+    require_true(entries.size() == 1 && entries[0] == expected_only_file, reason);
 }
 
 Bytes read_binary_file(const std::filesystem::path& path) {
@@ -343,6 +377,82 @@ void test_file_encryption_and_decryption() {
     write_binary_file(short_path, Bytes(20, 0x11U));
     require_true(!CryptoCore::decrypt_file(short_path, bad_out_path, dek),
                  "decrypt_file must reject truncated file");
+
+    // 6. File roundtrip with AAD + negative AAD tests (missing / wrong AAD)
+    const Bytes file_aad = to_bytes("note-context:v1:sample.pdf");
+    const auto aad_dir = tmp.path() / "file_aad_verify";
+    std::filesystem::create_directories(aad_dir, mkdir_ec);
+    require_true(!mkdir_ec, "Failed to create AAD test directory");
+    const auto aad_enc_path = aad_dir / "with_aad.enc";
+    const auto aad_out_ok = tmp.path() / "with_aad_out.pdf";
+    const auto aad_out_bad = aad_dir / "with_aad_should_not_exist.pdf";
+
+    require_true(CryptoCore::encrypt_file(plain_path, aad_enc_path, dek, file_aad),
+                 "encrypt_file with AAD failed");
+    require_true(CryptoCore::decrypt_file(aad_enc_path, aad_out_ok, dek, file_aad),
+                 "decrypt_file with matching AAD failed");
+    require_true(read_binary_file(aad_out_ok) == binary_data,
+                 "decrypt_file with AAD content mismatch");
+
+    require_true(!CryptoCore::decrypt_file(aad_enc_path, aad_out_bad, dek, {}),
+                 "decrypt_file must fail when required AAD is missing");
+    require_true(!std::filesystem::exists(aad_out_bad),
+                 "Missing AAD failure must not create output file");
+    assert_single_file_in_dir(aad_dir, aad_enc_path,
+                              "Missing AAD failure must leave zero .tmp files");
+
+    require_true(!CryptoCore::decrypt_file(aad_enc_path, aad_out_bad, dek, to_bytes("wrong-aad")),
+                 "decrypt_file must fail when AAD mismatches");
+    assert_single_file_in_dir(aad_dir, aad_enc_path,
+                              "Wrong AAD failure must leave zero .tmp files");
+
+    // 7. Tamper 1 byte in Nonce (first 12B), Auth Tag (last 16B), and appended trailing byte
+    auto verify_tampered_enc_rejected = [&](const std::string& subdir_name,
+                                            const Bytes& mutated_bytes,
+                                            const std::string& label) {
+        const auto sub = tmp.path() / subdir_name;
+        std::error_code sub_ec;
+        std::filesystem::create_directories(sub, sub_ec);
+        require_true(!sub_ec, "Failed to create tamper subdir: " + label);
+        const auto bad_enc = sub / "bad.enc";
+        const auto bad_out = sub / "out.bin";
+        write_binary_file(bad_enc, mutated_bytes);
+        require_true(!CryptoCore::decrypt_file(bad_enc, bad_out, dek),
+                     "decrypt_file must reject " + label);
+        require_true(!std::filesystem::exists(bad_out),
+                     "Verify-before-write must not create output for " + label);
+        assert_single_file_in_dir(sub, bad_enc,
+                                  "Verify-before-write must leave zero .tmp files for " + label);
+    };
+
+    {
+        Bytes bad_nonce = enc_bytes;
+        bad_nonce[0] ^= 0x01U;
+        verify_tampered_enc_rejected("tamper_nonce", bad_nonce, "tampered 12B nonce");
+    }
+    {
+        Bytes bad_tag = enc_bytes;
+        bad_tag[bad_tag.size() - 1] ^= 0x01U;
+        verify_tampered_enc_rejected("tamper_tag", bad_tag, "tampered 16B auth tag");
+    }
+    {
+        Bytes extra_tail = enc_bytes;
+        extra_tail.push_back(0x42U);
+        verify_tampered_enc_rejected("tamper_append", extra_tail, "appended garbage byte");
+    }
+
+    // 8. Cross-note substitution: decrypting note B (.enc) with note A's DEK must fail
+    const SecureBytes dek_b = CryptoCore::generate_dek();
+    const auto note_b_plain = tmp.path() / "note_b.bin";
+    const auto note_b_enc = tmp.path() / "note_b.enc";
+    const auto cross_out = tmp.path() / "cross_should_not_exist.bin";
+    write_binary_file(note_b_plain, to_bytes("Note B separate confidential data"));
+    require_true(CryptoCore::encrypt_file(note_b_plain, note_b_enc, dek_b),
+                 "encrypt_file for note B failed");
+    require_true(!CryptoCore::decrypt_file(note_b_enc, cross_out, dek),
+                 "Decrypting note B with note A's DEK must fail");
+    require_true(!std::filesystem::exists(cross_out),
+                 "Cross-note decryption failure must not create output file");
 }
 
 void test_e2ee_x25519_hkdf_and_dek_wrapping() {
@@ -423,6 +533,12 @@ void test_e2ee_x25519_hkdf_and_dek_wrapping() {
         bad.kdf_salt[0] ^= 0x01U;
         require_true(!CryptoCore::unwrap_dek_e2ee(bad, bob->private_key).has_value(),
                      "Tampered kdf_salt must fail unwrap");
+    }
+    {
+        auto bad = *pkg;
+        bad.wrapped_dek.nonce[0] ^= 0x01U;
+        require_true(!CryptoCore::unwrap_dek_e2ee(bad, bob->private_key).has_value(),
+                     "Tampered wrapped_dek nonce must fail unwrap");
     }
     {
         auto bad = *pkg;
@@ -566,6 +682,176 @@ void test_memory_zeroization_constant_time_hash_and_base64() {
                  "base64url_decode_secure must reject length mod 4 == 1");
 }
 
+void test_password_kdf_scrypt() {
+    const Bytes salt = CryptoCore::random_bytes(crypto_lab02::crypto::PASSWORD_SALT_SIZE);
+    const SecureBytes key1 =
+        crypto_lab02::crypto::derive_password_key("StrongPassphrase!2026", salt);
+    const SecureBytes key2 =
+        crypto_lab02::crypto::derive_password_key("StrongPassphrase!2026", salt);
+    require_true(key1.size() == AES_KEY_SIZE && key2.size() == AES_KEY_SIZE,
+                 "scrypt derived key must be 32 bytes");
+    require_true(CryptoCore::constant_time_equals(key1, key2),
+                 "scrypt with identical password and salt must be deterministic");
+
+    const SecureBytes diff_pw =
+        crypto_lab02::crypto::derive_password_key("StrongPassphrase!2027", salt);
+    require_true(!CryptoCore::constant_time_equals(key1, diff_pw),
+                 "Changing 1 byte in password must produce different scrypt key");
+
+    Bytes diff_salt = salt;
+    diff_salt[0] ^= 0x01U;
+    const SecureBytes diff_salt_key =
+        crypto_lab02::crypto::derive_password_key("StrongPassphrase!2026", diff_salt);
+    require_true(!CryptoCore::constant_time_equals(key1, diff_salt_key),
+                 "Changing 1 byte in salt must produce different scrypt key");
+
+    bool threw_short_salt = false;
+    try {
+        (void)crypto_lab02::crypto::derive_password_key("StrongPassphrase!2026", Bytes(15, 0x11U));
+    } catch (const std::runtime_error&) {
+        threw_short_salt = true;
+    }
+    require_true(threw_short_salt, "scrypt must reject salt with invalid length");
+}
+
+void test_rfc_kat_vectors() {
+    // 1. RFC 7748 Section 6.1 — Official X25519 Test Vector
+    const Bytes alice_priv_bytes = hex_to_bytes(
+        "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");  // gitleaks:allow
+    const Bytes alice_pub_bytes = hex_to_bytes(
+        "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");  // gitleaks:allow
+    const Bytes bob_priv_bytes = hex_to_bytes(
+        "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");  // gitleaks:allow
+    const Bytes bob_pub_bytes = hex_to_bytes(
+        "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");  // gitleaks:allow
+    const Bytes expected_shared = hex_to_bytes(
+        "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");  // gitleaks:allow
+
+    const SecureBytes alice_priv(alice_priv_bytes);
+    const SecureBytes bob_priv(bob_priv_bytes);
+    std::array<std::uint8_t, X25519_KEY_SIZE> alice_pub{};
+    std::array<std::uint8_t, X25519_KEY_SIZE> bob_pub{};
+    std::copy(alice_pub_bytes.begin(), alice_pub_bytes.end(), alice_pub.begin());
+    std::copy(bob_pub_bytes.begin(), bob_pub_bytes.end(), bob_pub.begin());
+
+    const auto shared_ab = CryptoCore::compute_x25519_shared_secret(alice_priv, bob_pub);
+    const auto shared_ba = CryptoCore::compute_x25519_shared_secret(bob_priv, alice_pub);
+    require_true(shared_ab.has_value() && shared_ba.has_value(),
+                 "RFC 7748 X25519 derivation failed");
+    require_true(CryptoCore::constant_time_equals(shared_ab->data(),
+                                                  shared_ab->size(),
+                                                  expected_shared.data(),
+                                                  expected_shared.size()),
+                 "RFC 7748 X25519 Alice->Bob shared secret mismatch");
+    require_true(CryptoCore::constant_time_equals(*shared_ab, *shared_ba),
+                 "RFC 7748 X25519 shared secret symmetry mismatch");
+
+    // 2. RFC 5869 Appendix A.1 — Official HKDF-SHA256 Test Case 1
+    const SecureBytes ikm1(
+        hex_to_bytes("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"));  // gitleaks:allow
+    const Bytes salt1 = hex_to_bytes("000102030405060708090a0b0c");     // gitleaks:allow
+    const Bytes info1_bytes = hex_to_bytes("f0f1f2f3f4f5f6f7f8f9");     // gitleaks:allow
+    const std::string info1(reinterpret_cast<const char*>(info1_bytes.data()), info1_bytes.size());
+    const Bytes expected_okm1 = hex_to_bytes(
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
+        "34007208d5b887185865");  // gitleaks:allow
+
+    const auto okm1 = CryptoCore::derive_session_key_hkdf(ikm1, salt1, info1, 42);
+    require_true(okm1.has_value() && okm1->size() == expected_okm1.size(),
+                 "RFC 5869 A.1 HKDF-SHA256 derivation failed");
+    require_true(CryptoCore::constant_time_equals(okm1->data(),
+                                                  okm1->size(),
+                                                  expected_okm1.data(),
+                                                  expected_okm1.size()),
+                 "RFC 5869 A.1 HKDF-SHA256 OKM mismatch");
+
+    // 3. RFC 5869 Appendix A.3 — Zero-salt (32 zero bytes == HashLen zeros) Test Case 3
+    const std::array<std::uint8_t, HKDF_SALT_SIZE> zero_salt{};
+    const Bytes expected_okm3 = hex_to_bytes(
+        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+        "9d201395faa4b61a96c8");  // gitleaks:allow
+    const auto okm3 = CryptoCore::derive_session_key_hkdf(ikm1, zero_salt, "", 42);
+    require_true(okm3.has_value() && okm3->size() == expected_okm3.size(),
+                 "RFC 5869 A.3 HKDF-SHA256 derivation failed");
+    require_true(CryptoCore::constant_time_equals(okm3->data(),
+                                                  okm3->size(),
+                                                  expected_okm3.data(),
+                                                  expected_okm3.size()),
+                 "RFC 5869 A.3 HKDF-SHA256 OKM mismatch");
+}
+
+void test_e2ee_ephemeral_ephemeral_direct_file_encryption() {
+    TempDirGuard tmp;
+
+    auto alice_eph = CryptoCore::generate_x25519_keypair();
+    auto bob_eph = CryptoCore::generate_x25519_keypair();
+    auto eve_eph = CryptoCore::generate_x25519_keypair();
+    require_true(alice_eph.has_value() && bob_eph.has_value() && eve_eph.has_value(),
+                 "Ephemeral X25519 keypair generation failed");
+
+    auto secret_a =
+        CryptoCore::compute_x25519_shared_secret(alice_eph->private_key, bob_eph->public_key);
+    auto secret_b =
+        CryptoCore::compute_x25519_shared_secret(bob_eph->private_key, alice_eph->public_key);
+    auto secret_eve =
+        CryptoCore::compute_x25519_shared_secret(eve_eph->private_key, alice_eph->public_key);
+    require_true(secret_a.has_value() && secret_b.has_value() && secret_eve.has_value(),
+                 "Ephemeral-ephemeral X25519 shared secret failed");
+
+    std::array<std::uint8_t, HKDF_SALT_SIZE> salt{};
+    const Bytes rand_salt = CryptoCore::random_bytes(HKDF_SALT_SIZE);
+    std::copy(rand_salt.begin(), rand_salt.end(), salt.begin());
+
+    auto session_a = CryptoCore::derive_session_key_hkdf(*secret_a, salt);
+    auto session_b = CryptoCore::derive_session_key_hkdf(*secret_b, salt);
+    auto session_eve = CryptoCore::derive_session_key_hkdf(*secret_eve, salt);
+    require_true(session_a.has_value() && session_b.has_value() && session_eve.has_value(),
+                 "Ephemeral-ephemeral HKDF derivation failed");
+    require_true(CryptoCore::constant_time_equals(*session_a, *session_b),
+                 "Alice and Bob ephemeral session keys must match");
+
+    Bytes payload_data = to_bytes("%PDF-1.7");
+    payload_data.push_back(0x00U);
+    payload_data.push_back(0xFFU);
+    payload_data.push_back(0x00U);
+    const Bytes note_txt = to_bytes("Ephemeral-Ephemeral E2EE direct note");
+    payload_data.insert(payload_data.end(), note_txt.begin(), note_txt.end());
+    const Bytes tail = CryptoCore::random_bytes(4096);
+    payload_data.insert(payload_data.end(), tail.begin(), tail.end());
+
+    const auto in_file = tmp.path() / "direct_e2ee.pdf";
+    const auto enc_file = tmp.path() / "direct_e2ee.enc";
+    const auto bob_out = tmp.path() / "bob_out.pdf";
+    const auto eve_out = tmp.path() / "eve_out.pdf";
+    write_binary_file(in_file, payload_data);
+
+    require_true(CryptoCore::encrypt_file(in_file, enc_file, *session_a),
+                 "Alice direct E2EE encrypt_file failed");
+    require_true(CryptoCore::decrypt_file(enc_file, bob_out, *session_b),
+                 "Bob direct E2EE decrypt_file failed");
+    require_true(read_binary_file(bob_out) == payload_data,
+                 "Bob decrypted direct E2EE file mismatch");
+
+    require_true(!CryptoCore::decrypt_file(enc_file, eve_out, *session_eve),
+                 "Eve must fail decrypting direct E2EE file with wrong session key");
+    require_true(!std::filesystem::exists(eve_out),
+                 "Failed Eve decryption must not create output file");
+
+    // Verify immediate session key zeroization and cleanup
+    session_a->zeroize();
+    session_b->zeroize();
+    for (std::size_t i = 0; i < session_a->size(); ++i) {
+        require_true((*session_a)[i] == 0x00U && (*session_b)[i] == 0x00U,
+                     "Session keys must be zeroized to 0x00 after use");
+    }
+    session_a->clear();
+    session_b->clear();
+    secret_a->clear();
+    secret_b->clear();
+    require_true(session_a->empty() && session_b->empty(),
+                 "Session keys must be empty after clear()");
+}
+
 }  // namespace
 
 int main() {
@@ -576,6 +862,9 @@ int main() {
         test_file_encryption_and_decryption();
         test_e2ee_x25519_hkdf_and_dek_wrapping();
         test_memory_zeroization_constant_time_hash_and_base64();
+        test_password_kdf_scrypt();
+        test_rfc_kat_vectors();
+        test_e2ee_ephemeral_ephemeral_direct_file_encryption();
         std::cout << "[PASS] crypto_core_tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {

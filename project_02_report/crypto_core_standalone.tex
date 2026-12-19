@@ -1,0 +1,36 @@
+% ==============================================================================
+% File wrapper độc lập để biên dịch nhanh phần báo cáo Crypto Core (XeLaTeX)
+% Sử dụng: xelatex crypto_core_standalone.tex
+% ==============================================================================
+\documentclass[12pt,a4paper]{article}
+
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{vietnamese}
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue
+}
+
+\title{Báo cáo Phân hệ Crypto Core --- Đồ án 2: Ứng dụng Chia sẻ Ghi chú Bảo mật}
+\author{Trịnh Minh Ngọc --- MSSV: 24127209}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\input{sections/crypto_core_report}
+
+\end{document}

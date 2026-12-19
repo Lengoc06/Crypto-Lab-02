@@ -167,6 +167,11 @@ public:
         const std::array<std::uint8_t, HKDF_SALT_SIZE>& salt,
         std::string_view info = DEFAULT_E2EE_HKDF_INFO,
         std::size_t output_len = SESSION_KEY_SIZE);
+    static std::optional<SecureBytes> derive_session_key_hkdf(
+        const SecureBytes& shared_secret,
+        const Bytes& salt,
+        std::string_view info = DEFAULT_E2EE_HKDF_INFO,
+        std::size_t output_len = SESSION_KEY_SIZE);
     static std::optional<WrappedDekPackage> wrap_dek_e2ee(
         const SecureBytes& dek,
         const std::array<std::uint8_t, X25519_KEY_SIZE>& recipient_public_key,
