@@ -13,12 +13,34 @@ std::string optional_string(const Json& object, const char* field) {
     return {};
 }
 
+std::string first_optional_string(const Json& object, const char* primary, const char* alias) {
+    auto value = optional_string(object, primary);
+    if (value.empty()) {
+        value = optional_string(object, alias);
+    }
+    return value;
+}
+
 access::E2eeMetadata read_e2ee(const Json& json) {
-    const auto public_key = optional_string(json, "e2ee_ephemeral_pub_b64");
-    const auto salt = optional_string(json, "e2ee_kdf_salt_b64");
+    const auto public_key =
+        first_optional_string(json, "e2ee_ephemeral_pub_b64", "dh_sender_ephemeral_pub_b64");
+    const auto salt = first_optional_string(json, "e2ee_kdf_salt_b64", "dh_kdf_salt_b64");
     const auto wrapped = optional_string(json, "wrapped_dek_b64");
-    if (public_key.empty() && salt.empty() && wrapped.empty()) {
-        for (const auto* field : {"e2ee_ephemeral_pub_b64", "e2ee_kdf_salt_b64", "wrapped_dek_b64"}) {
+    const auto wrapped_ct = optional_string(json, "wrapped_key_ciphertext_b64");
+    const auto wrapped_iv = optional_string(json, "wrapped_key_iv_b64");
+    const auto wrapped_tag = optional_string(json, "wrapped_key_tag_b64");
+
+    const bool has_split_wrapped =
+        !wrapped_ct.empty() || !wrapped_iv.empty() || !wrapped_tag.empty();
+    if (public_key.empty() && salt.empty() && wrapped.empty() && !has_split_wrapped) {
+        for (const auto* field : {"e2ee_ephemeral_pub_b64",
+                                  "dh_sender_ephemeral_pub_b64",
+                                  "e2ee_kdf_salt_b64",
+                                  "dh_kdf_salt_b64",
+                                  "wrapped_dek_b64",
+                                  "wrapped_key_ciphertext_b64",
+                                  "wrapped_key_iv_b64",
+                                  "wrapped_key_tag_b64"}) {
             if (json.contains(field) && !json.at(field).is_null()) {
                 throw HttpError(400, "Invalid or incomplete E2EE package");
             }
@@ -26,20 +48,40 @@ access::E2eeMetadata read_e2ee(const Json& json) {
         return {};
     }
 
-    if (salt.size() != 44 || wrapped.size() != 80) {
+    if (salt.size() != 44 || !auth::AuthService::valid_public_key(public_key)) {
         throw HttpError(400, "Invalid or incomplete E2EE package");
     }
     const auto salt_bytes = CryptoCore::base64_decode(salt);
-    const auto wrapped_bytes = CryptoCore::base64_decode(wrapped);
-    const auto payload = wrapped_bytes ? CryptoCore::unpack_payload(*wrapped_bytes) : std::nullopt;
-    if (!auth::AuthService::valid_public_key(public_key) || !salt_bytes ||
-        salt_bytes->size() != crypto::HKDF_SALT_SIZE || !payload ||
-        payload->ciphertext.size() != crypto::AES_KEY_SIZE) {
+    if (!salt_bytes || salt_bytes->size() != crypto::HKDF_SALT_SIZE) {
         throw HttpError(400, "Invalid or incomplete E2EE package");
     }
-    return {public_key, salt, CryptoCore::base64_encode(payload->ciphertext),
-            CryptoCore::base64_encode(payload->nonce.data(), payload->nonce.size()),
-            CryptoCore::base64_encode(payload->tag.data(), payload->tag.size())};
+
+    if (!wrapped.empty()) {
+        if (wrapped.size() != 80) {
+            throw HttpError(400, "Invalid or incomplete E2EE package");
+        }
+        const auto wrapped_bytes = CryptoCore::base64_decode(wrapped);
+        const auto payload = wrapped_bytes ? CryptoCore::unpack_payload(*wrapped_bytes) : std::nullopt;
+        if (!payload || payload->ciphertext.size() != crypto::AES_KEY_SIZE) {
+            throw HttpError(400, "Invalid or incomplete E2EE package");
+        }
+        return {public_key, salt, CryptoCore::base64_encode(payload->ciphertext),
+                CryptoCore::base64_encode(payload->nonce.data(), payload->nonce.size()),
+                CryptoCore::base64_encode(payload->tag.data(), payload->tag.size())};
+    }
+
+    if (wrapped_ct.empty() || wrapped_iv.empty() || wrapped_tag.empty()) {
+        throw HttpError(400, "Invalid or incomplete E2EE package");
+    }
+    const auto ct_bytes = CryptoCore::base64_decode(wrapped_ct);
+    const auto iv_bytes = CryptoCore::base64_decode(wrapped_iv);
+    const auto tag_bytes = CryptoCore::base64_decode(wrapped_tag);
+    if (!ct_bytes || ct_bytes->size() != crypto::AES_KEY_SIZE || !iv_bytes ||
+        iv_bytes->size() != crypto::AES_GCM_NONCE_SIZE || !tag_bytes ||
+        tag_bytes->size() != crypto::AES_GCM_TAG_SIZE) {
+        throw HttpError(400, "Invalid or incomplete E2EE package");
+    }
+    return {public_key, salt, wrapped_ct, wrapped_iv, wrapped_tag};
 }
 
 void add_e2ee(Json& response, const access::E2eeMetadata& e2ee) {
@@ -59,6 +101,11 @@ void add_e2ee(Json& response, const access::E2eeMetadata& e2ee) {
     response["e2ee_ephemeral_pub_b64"] = *e2ee.dh_sender_ephemeral_pub_b64;
     response["e2ee_kdf_salt_b64"] = *e2ee.dh_kdf_salt_b64;
     response["wrapped_dek_b64"] = CryptoCore::base64_encode(packed);
+    response["dh_sender_ephemeral_pub_b64"] = *e2ee.dh_sender_ephemeral_pub_b64;
+    response["dh_kdf_salt_b64"] = *e2ee.dh_kdf_salt_b64;
+    response["wrapped_key_ciphertext_b64"] = *e2ee.wrapped_key_ciphertext_b64;
+    response["wrapped_key_iv_b64"] = *e2ee.wrapped_key_iv_b64;
+    response["wrapped_key_tag_b64"] = *e2ee.wrapped_key_tag_b64;
 }
 
 }  // namespace

@@ -46,7 +46,7 @@ flowchart TD
 ## 3. Chi tiết 3 Job trong Pipeline
 
 ### Job 1: `build-test-sast` — Build, CTest, Sanitizers & Cppcheck
-- **Cài đặt & ghi log phiên bản:** cài CMake `4.5.1` qua môi trường Python riêng, cùng `g++`, Make, Perl và Cppcheck. Log ghi phiên bản `g++` và CMake. Các thư viện dùng các bản release đã khóa trong CMake (tiện lấy số liệu cho **Mục 2.2 Báo cáo Lab 02**).
+- **Cài đặt & ghi log phiên bản:** cài `cmake`, `g++`, `libssl-dev`, `libsqlite3-dev`, `cppcheck` và in phiên bản `g++`, `cmake`, `openssl`, `libssl-dev`, `libsqlite3-dev` ra log (tiện lấy số liệu cho **Mục 2.2 Báo cáo Lab 02**).
 - **Biên dịch với Sanitizers & cảnh báo bảo mật:**
   - `-Wall -Wextra -Wformat=2 -Wformat-security -Werror=format-security`
   - `-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`

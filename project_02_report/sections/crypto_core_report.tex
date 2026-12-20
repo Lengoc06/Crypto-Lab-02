@@ -1,0 +1,139 @@
+% ==============================================================================
+% Báo cáo phần Mật mã lõi (Crypto Core) — Crypto-Lab-02
+% Thành viên phụ trách: Trịnh Minh Ngọc (MSSV: 24127209)
+% Lưu ý: Tương thích XeLaTeX + fit_hcmus.sty; tuyệt đối KHÔNG chèn mã nguồn.
+% ==============================================================================
+
+\section{Kiến trúc Mật mã, Cài đặt và Kiểm thử Phần Mật mã lõi (Crypto Core)}
+
+Phân hệ \textbf{Crypto Core} (\texttt{crypto\_lab02::crypto}) chịu trách nhiệm toàn bộ các phép toán mật mã phía Client và các hàm tiện ích bảo mật dùng chung trong hệ thống chia sẻ ghi chú bảo mật theo mô hình \textit{Zero-Knowledge Server}. Toàn bộ phép toán mật mã được cài đặt dựa trên nhóm API bậc cao \texttt{EVP\_*} của thư viện \textbf{OpenSSL 3.x} (thống nhất với bảng công cụ và phiên bản thư viện chung của toàn hệ thống ở Mục~2.2), tuyệt đối không sử dụng các API cấp thấp đã lỗi thời của OpenSSL~1.x và không tự viết thuật toán mật mã nguyên thủy.
+
+% ------------------------------------------------------------------------------
+\subsection{Kiến trúc mật mã và Lựa chọn thuật toán}
+
+Để đáp ứng đồng thời yêu cầu về tính bí mật (\textit{confidentiality}), tính toàn vẹn (\textit{integrity}), tính xác thực (\textit{authenticity}) và tính bí mật chuyển tiếp (\textit{forward secrecy}) trong môi trường chia sẻ ghi chú đa người dùng, kiến trúc mật mã của ứng dụng được thiết kế gồm bốn lớp chính:
+
+\begin{enumerate}
+    \item \textbf{Mã hóa tệp phía Client bằng AES-256-GCM (AEAD):} Thay vì các chế độ cũ như AES-ECB (làm lộ mẫu dữ liệu bản rõ) hay AES-CBC không đi kèm xác thực (dễ bị tấn công \textit{padding oracle} hoặc sửa đổi bản mã không bị phát hiện), hệ thống chọn \textbf{AES-256-GCM}. Mỗi tệp ghi chú khi tải lên được sinh ngẫu nhiên một khóa mã hóa dữ liệu độc lập \textbf{DEK} (\textit{Data Encryption Key}) dài 256~bit (32~byte) và một giá trị \textbf{Nonce (IV)} dài 96~bit (12~byte) từ bộ sinh số ngẫu nhiên an toàn mật mã \texttt{RAND\_bytes} của OpenSSL~3.x. Việc sinh khóa riêng cho từng ghi chú và sinh Nonce mới cho mỗi lần mã hóa loại bỏ hoàn toàn nguy cơ tái sử dụng cặp \texttt{(Key, Nonce)}. Thẻ xác thực \textbf{Auth Tag} dài 128~bit (16~byte) bảo đảm mọi thay đổi dù chỉ 1~bit trên bản mã, Nonce, Tag hay dữ liệu xác thực bổ sung (\textbf{AAD}) đều bị phát hiện và từ chối trước khi xuất bản rõ.
+
+    \item \textbf{Trao đổi khóa đầu-cuối (E2EE) bằng ECDH X25519 kết hợp HKDF-SHA256:} So với giao thức Diffie--Hellman trường hữu hạn 512~bit tự cài đặt ở Đồ án~1 (vốn không còn an toàn trong thực tiễn và dễ bị tấn công kênh kề theo thời gian), hệ thống nâng cấp lên đường cong elliptic \textbf{X25519} (RFC~7748, độ an toàn tương đương 128~bit, tốc độ tính toán cao và kháng tấn công định thời). Bí mật chung 32~byte thu được từ X25519 không được dùng trực tiếp làm khóa đối xứng mà đi qua hàm dẫn xuất khóa \textbf{HKDF-SHA256} (RFC~5869) kèm \texttt{salt} ngẫu nhiên 32~byte và chuỗi ngữ cảnh tách miền (\textit{domain separation}) \texttt{"crypto-lab-02-e2ee"} để sinh khóa phiên (\textit{Session Key}) 256~bit có phân bố đều.
+
+    \item \textbf{Hỗ trợ đồng thời hai mô hình chia sẻ E2EE:}
+    \begin{itemize}
+        \item \textit{Envelope Encryption bất đồng bộ (Ephemeral--Static X25519 qua bảng \texttt{share\_links}):} Mỗi người dùng sở hữu cặp khóa X25519 dài hạn. Khi chia sẻ ghi chú cho người nhận cụ thể, người gửi sinh cặp khóa X25519 tạm thời mới cho riêng phiên chia sẻ đó, dẫn xuất khóa phiên rồi bọc khóa DEK của ghi chú bằng AES-256-GCM thành gói \texttt{WrappedDekPackage}. Cơ chế này cho phép người nhận tải và giải mã khi trực tuyến muộn mà vẫn đảm bảo khóa DEK không bao giờ đi qua máy chủ dưới dạng bản rõ, đồng thời có \textit{Forward Secrecy} đối với khóa tạm thời của người gửi.
+        \item \textit{Trao đổi khóa tương tác hai chiều (Ephemeral--Ephemeral X25519 qua bảng \texttt{dh\_sessions}):} Hai phía đều sinh cặp khóa X25519 tạm thời để thiết lập khóa phiên dùng một lần cho mã hóa và giải mã trực tiếp tệp ghi chú, sau đó hủy toàn bộ khóa tạm và khóa phiên khỏi RAM ngay khi hoàn tất.
+    \end{itemize}
+
+    \item \textbf{Bảo vệ khóa trong liên kết chia sẻ tạm thời bằng URL Fragment:} Đối với liên kết chia sẻ tạm thời không dùng E2EE, khóa DEK 32~byte được mã hóa thành chuỗi \textbf{Base64URL không đệm (\texttt{=})} gồm đúng 43~ký tự và đặt trong phần phân mảnh URL (\texttt{\#key=<base64url>}). Theo chuẩn HTTP/URI, phần sau dấu \texttt{\#} chỉ được xử lý cục bộ tại phía Client và tuyệt đối không được gửi trong yêu cầu HTTP lên máy chủ, nhờ đó máy chủ và tệp nhật ký truy cập không bao giờ ghi nhận khóa giải mã.
+\end{enumerate}
+
+Bảng~\ref{tab:crypto-params} tóm tắt bộ thông số mật mã chuẩn hóa được áp dụng thống nhất trên toàn hệ thống.
+
+\begin{table}[htbp]
+\centering
+\caption{Bảng thông số mật mã chuẩn hóa trong phân hệ Crypto Core}
+\label{tab:crypto-params}
+\begin{tabularx}{\textwidth}{l l l X}
+\toprule
+\textbf{Thành phần} & \textbf{Thuật toán / Chuẩn} & \textbf{Kích thước} & \textbf{Vai trò bảo mật} \\
+\midrule
+Mã hóa tệp & AES-256-GCM (AEAD) & Khóa 32B, Nonce 12B, Tag 16B & Đảm bảo bí mật và toàn vẹn cho tệp nhị phân bất kỳ \\
+CSPRNG & OpenSSL \texttt{RAND\_bytes} & Tùy biến (12B / 16B / 32B) & Sinh DEK, Nonce, Salt, khóa X25519 và token ngẫu nhiên \\
+Trao đổi khóa & ECDH X25519 (RFC~7748) & Khóa công khai / bí mật 32B & Thiết lập bí mật chung kháng tấn công định thời \\
+Dẫn xuất khóa phiên & HKDF-SHA256 (RFC~5869) & Salt 32B, OKM 32B & Dẫn xuất khóa phiên từ bí mật chung X25519 \\
+Băm kiểm tra & SHA-256 (\texttt{EVP\_sha256}) & Digest 32B (64 ký tự hex) & Băm toàn vẹn bản mã \texttt{.enc} và băm \texttt{token\_hash} \\
+Dẫn xuất khóa mật khẩu & scrypt (\texttt{EVP\_PBE\_scrypt}) & $N=2^{17}, r=8, p=1$, Salt 16B & Băm mật khẩu tài khoản và dẫn xuất khóa kho cục bộ \\
+Mã hóa URL key & Base64URL (RFC~4648) & 43 ký tự (không \texttt{=}) & Nhúng DEK an toàn vào URL fragment \texttt{\#key=} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Chi tiết cài đặt và Tối ưu}
+
+Để vừa đạt hiệu năng cao với tệp nhị phân kích thước lớn (\texttt{.txt}, \texttt{.pdf}, \texttt{.docx}) vừa giữ mức an toàn bộ nhớ tối đa dưới trình kiểm tra ASan/LSan/UBSan, phân hệ Crypto Core áp dụng bốn kỹ thuật cài đặt trọng tâm:
+
+\begin{itemize}
+    \item \textbf{Streaming tệp nhị phân 64~KiB kết hợp băm SHA-256 một lượt (\textit{Single-Pass}):} Mọi thao tác đọc/ghi tệp đều mở ở chế độ nhị phân để tránh sai lệch ký tự xuống dòng hoặc cắt chuỗi tại byte \texttt{0x00}. Trong quá trình mã hóa tệp (\texttt{encrypt\_file}), dữ liệu được đọc theo từng khối 64~KiB vào bộ đệm bảo mật, mã hóa AES-256-GCM và ghi ra tệp tạm cùng thư mục theo đúng định dạng phẳng \texttt{[12B Nonce] || [N bytes Ciphertext] || [16B Auth Tag]}. Khi Client yêu cầu xuất siêu dữ liệu (\texttt{FileEncryptionMetadata}), ngữ cảnh \texttt{EVP\_sha256} được cập nhật song song ngay trên từng khối byte ghi xuống tệp tạm, giúp tính đồng thời \texttt{iv\_b64}, \texttt{auth\_tag\_b64}, \texttt{ciphertext\_sha256} và tổng kích thước tệp chỉ trong \textbf{một lượt đọc/ghi đĩa duy nhất}, giảm một nửa chi phí I/O trước khi tải lên máy chủ.
+
+    \item \textbf{Giải mã tệp hai lượt (\textit{Verify-Before-Write}) và chống TOCTOU:} Nếu giải mã streaming và ghi trực tiếp bản rõ xuống đĩa trước khi kiểm tra thẻ xác thực GCM, kẻ tấn công có thể chèn bản mã giả khiến dữ liệu chưa xác thực bị lưu tạm trên ổ cứng. Do đó, \texttt{decrypt\_file} thực hiện hai lượt đọc: \textit{Lượt~1} chỉ xác thực toàn bộ phần bản mã đối chiếu với Nonce (12~byte đầu) và Tag (16~byte cuối) hoàn toàn trong RAM mà không tạo bất kỳ tệp tạm nào; nếu sai Tag, sai khóa hoặc sai AAD, hàm xóa sạch bộ đệm RAM và trả lỗi ngay lập tức. Chỉ khi Lượt~1 thành công, \textit{Lượt~2} mới stream bản rõ ra tệp tạm cùng thư mục, đồng thời \textbf{kiểm tra lại Auth Tag lần thứ hai} trước khi đổi tên nguyên tử sang tệp đích nhằm chặn nguy cơ tệp \texttt{.enc} bị tráo đổi giữa hai lượt đọc (lỗ hổng TOCTOU).
+
+    \item \textbf{Hỗ trợ ghi đè tại chỗ an toàn đa nền tảng (\texttt{input\_path == output\_path}):} Cả hàm mã hóa và giải mã tệp đều ghi kết quả ra tệp tạm ngẫu nhiên cùng thư mục rồi đóng tường minh luồng đọc tệp đầu vào trước khi thực hiện đổi tên nguyên tử sang đích. Nhờ vậy, ứng dụng tránh được lỗi khóa tay cầm tệp trên hệ điều hành Windows đồng thời bảo toàn tệp gốc nếu thao tác gặp lỗi giữa chừng.
+
+    \item \textbf{Giải mã Base64 / Base64URL trực tiếp vào bộ đệm bảo mật:} Hai hàm \texttt{base64\_decode\_secure} và \texttt{base64url\_decode\_secure} phân tích trước bố cục chuỗi để tính chính xác độ dài đầu ra, cấp phát một lần duy nhất đối tượng \texttt{SecureBytes} và ghi thẳng từng byte giải mã theo chỉ số. Cách thiết kế này loại bỏ hoàn toàn việc tái cấp phát bộ nhớ của vector trung gian (tránh để lại bản sao khóa trên heap) và lập tức xóa trắng bộ đệm nếu gặp ký tự sai giữa chừng.
+\end{itemize}
+
+Ba sơ đồ kiến trúc và trình tự hoạt động dưới đây minh họa chi tiết luồng mã hóa/giải mã tệp (Hình~\ref{fig:crypto-file-flow}), luồng trao đổi khóa E2EE và hủy khóa phiên (Hình~\ref{fig:crypto-e2ee-flow}), và cấu trúc ánh xạ gói tin bảo mật sang cơ sở dữ liệu (Hình~\ref{fig:crypto-payload-arch}). Các sơ đồ nguồn Mermaid được lưu tại thư mục \texttt{docs/diagrams/} để xuất ảnh vector chất lượng cao khi biên dịch báo cáo tổng.
+
+\begin{figure}[htbp]
+\centering
+% Thay khối \fbox bằng \includegraphics[width=0.95\textwidth]{diagrams/crypto_file_encryption_flow.pdf} sau khi xuất ảnh từ docs/diagrams/crypto_file_encryption_flow.mmd
+\fbox{\parbox{0.92\textwidth}{\centering\vspace{1.2cm}\textbf{[Sơ đồ Hình~\ref{fig:crypto-file-flow}]}\\Nguồn: \texttt{docs/diagrams/crypto\_file\_encryption\_flow.mmd}\\Luồng mã hóa tệp AES-256-GCM một lượt (Single-Pass) và giải mã hai lượt (Verify-Before-Write).\vspace{1.2cm}}}
+\caption{Sơ đồ trình tự mã hóa tệp AES-256-GCM một lượt và giải mã hai lượt Verify-Before-Write}
+\label{fig:crypto-file-flow}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+% Thay khối \fbox bằng \includegraphics[width=0.95\textwidth]{diagrams/crypto_e2ee_flow.pdf} sau khi xuất ảnh từ docs/diagrams/crypto_e2ee_flow.mmd
+\fbox{\parbox{0.92\textwidth}{\centering\vspace{1.2cm}\textbf{[Sơ đồ Hình~\ref{fig:crypto-e2ee-flow}]}\\Nguồn: \texttt{docs/diagrams/crypto\_e2ee\_flow.mmd}\\Luồng trao đổi khóa E2EE (Ephemeral--Static qua \texttt{share\_links} và Ephemeral--Ephemeral qua \texttt{dh\_sessions}) kèm các điểm hủy khóa bằng \texttt{OPENSSL\_cleanse}.\vspace{1.2cm}}}
+\caption{Sơ đồ trình tự trao đổi khóa đầu-cuối X25519 + HKDF-SHA256 và vòng đời hủy khóa phiên}
+\label{fig:crypto-e2ee-flow}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+% Thay khối \fbox bằng \includegraphics[width=0.95\textwidth]{diagrams/crypto_payload_architecture.pdf} sau khi xuất ảnh từ docs/diagrams/crypto_payload_architecture.mmd
+\fbox{\parbox{0.92\textwidth}{\centering\vspace{1.2cm}\textbf{[Sơ đồ Hình~\ref{fig:crypto-payload-arch}]}\\Nguồn: \texttt{docs/diagrams/crypto\_payload\_architecture.mmd}\\Cấu trúc gói nhị phân \texttt{.enc}, ánh xạ sang bảng \texttt{notes}/\texttt{share\_links} và ranh giới Zero-Knowledge của \texttt{\#key=<base64url>}.\vspace{1.2cm}}}
+\caption{Kiến trúc gói tin mã hóa, ánh xạ siêu dữ liệu SQLite và ranh giới Zero-Knowledge}
+\label{fig:crypto-payload-arch}
+\end{figure}
+
+% ------------------------------------------------------------------------------
+\subsection{Thách thức và Giải pháp}
+
+Trong quá trình thiết kế, cài đặt và tích hợp phân hệ Crypto Core với ba phân hệ còn lại, nhóm đối mặt và giải quyết bảy thách thức kỹ thuật chính:
+
+\begin{enumerate}
+    \item[(a)] \textbf{Nguy cơ trình biên dịch tối ưu bỏ qua lệnh xóa bộ nhớ (\textit{Dead-Store Elimination}):} Gọi hàm \texttt{memset} chuẩn C để xóa khóa hoặc mật khẩu trước khi biến ra khỏi phạm vi thường bị trình biên dịch lược bỏ ở mức tối ưu hóa cao. \textit{Giải pháp:} Xây dựng lớp RAII \texttt{SecureBytes} (cấm sao chép, chỉ cho phép di chuyển) luôn gọi \texttt{OPENSSL\_cleanse} khi thu nhỏ, tái cấp phát, gán di chuyển, xóa tường minh và hủy đối tượng.
+    \item[(b)] \textbf{Tấn công kênh kề theo thời gian (\textit{Timing Side-Channel}):} Hàm so sánh chuẩn \texttt{memcmp} hoặc toán tử \texttt{==} thoát sớm ngay tại byte đầu tiên khác nhau, làm rò rỉ thông tin khi đối chiếu khóa, băm mật khẩu hoặc thẻ xác thực. \textit{Giải pháp:} Cài đặt hàm \texttt{constant\_time\_equals} bọc quanh \texttt{CRYPTO\_memcmp} và cưỡng chế tự động qua quy tắc Semgrep trên CI.
+    \item[(c)] \textbf{Rò rỉ tài nguyên đối tượng C của OpenSSL:} Quản lý thủ công các con trỏ \texttt{EVP\_CIPHER\_CTX}, \texttt{EVP\_PKEY}, \texttt{EVP\_PKEY\_CTX}, \texttt{EVP\_KDF}, \texttt{EVP\_KDF\_CTX} và \texttt{EVP\_MD\_CTX} dễ gây rò rỉ bộ nhớ tại các nhánh xử lý lỗi. \textit{Giải pháp:} Bọc toàn bộ 6 loại tay cầm bằng \texttt{std::unique\_ptr} đi kèm bộ hủy tùy chỉnh (\textit{custom deleter}), đảm bảo sạch 100\% dưới AddressSanitizer và LeakSanitizer.
+    \item[(d)] \textbf{Tấn công điểm bậc thấp (\textit{Low-Order Point}) trên X25519:} Nếu kẻ tấn công gửi khóa công khai độc hại khiến phép nhân vô hướng X25519 tạo ra bí mật chung gồm toàn byte~0, khóa phiên dẫn xuất sẽ trở nên dự đoán được. \textit{Giải pháp:} Sau bước \texttt{EVP\_PKEY\_derive}, kiểm tra bằng \texttt{CRYPTO\_memcmp} với mảng 32~byte~0 theo chuẩn RFC~7748 và từ chối ngay cả ở tầng \texttt{CryptoCore} lẫn bước xác thực khóa công khai khi đăng ký tài khoản trên máy chủ.
+    \item[(e)] \textbf{Tính mềm dẻo của giải mã Base64 (\textit{Base64 Malleability}):} Nhiều bộ giải mã dễ dãi bỏ qua ký tự trắng hoặc chấp nhận các bit đệm dư khác~0 ở ký tự cuối, cho phép nhiều chuỗi khác nhau giải mã thành cùng một khóa. \textit{Giải pháp:} Bộ giải mã nội bộ tuân thủ chặt RFC~4648, kiểm tra chính xác bảng ký tự, độ dài đệm và yêu cầu các bit đệm dư phải bằng~0.
+    \item[(f)] \textbf{Đồng bộ định dạng tệp \texttt{.enc} phẳng với các cột tách rời của lược đồ SQLite và đánh đổi AAD:} Lược đồ \texttt{schema.sql} tách riêng \texttt{iv\_b64}, \texttt{auth\_tag\_b64} và \texttt{ciphertext\_sha256} kèm ràng buộc \texttt{CHECK} độ dài, trong khi tệp lưu trữ dùng cấu trúc phẳng \texttt{Nonce || Ciphertext || Tag}. \textit{Giải pháp:} Áp dụng mô hình tách ở tầng cấu trúc (\texttt{EncryptedPayload}, \texttt{FileEncryptionMetadata}) và ghép phẳng ở tầng tệp, đồng thời để máy chủ tự xác minh lại cấu trúc và tính SHA-256 khi nhận gói tin. Đối với ràng buộc AAD, do \texttt{note\_id} dạng UUIDv4 do máy chủ sinh sau khi nhận tệp để chống dò đoán (IDOR) và Path Traversal, nên luồng tải lên mặc định dùng AAD rỗng, trong khi giao diện \texttt{CryptoCore} vẫn hỗ trợ truyền AAD tùy chọn cho các ngữ cảnh ràng buộc khóa bổ sung và đã được kiểm thử đầy đủ.
+    \item[(g)] \textbf{Xung đột hợp đồng JSON E2EE và tương thích đa nền tảng khi tích hợp 4 phân hệ:} Khi hợp nhất nhánh Client và nhánh Server, phát sinh khác biệt giữa tên trường \texttt{dh\_kdf\_salt\_b64} và \texttt{e2ee\_kdf\_salt\_b64}, định dạng thời gian \texttt{created\_at} (số nguyên Unix so với chuỗi), định dạng \texttt{share\_url} tương đối, cùng một số lệnh gọi hệ thống chỉ có trên POSIX (\texttt{umask}, \texttt{flock}) và cấu hình ép phiên bản CMake/OpenSSL từ mã nguồn. \textit{Giải pháp:} Chuẩn hóa lại \texttt{CMakeLists.txt} về chuẩn \texttt{CMake >= 3.16} và \texttt{OpenSSL 3.x} hệ thống, bổ sung nhánh tương thích Windows (\texttt{LockFileEx}), hỗ trợ linh hoạt hai chiều tên trường E2EE giữa Client và Server, và khóa cứng bằng bộ kiểm thử tích hợp trực tiếp \texttt{e2e\_integration\_tests}.
+\end{enumerate}
+
+% ------------------------------------------------------------------------------
+\subsection{Kiểm thử phần Mật mã, E2EE và Tích hợp hệ thống}
+
+Toàn bộ phần mật mã và luồng tích hợp được kiểm chứng tự động qua \textbf{CTest} cùng quy trình CI bảo mật gồm 3 tác vụ song song trên GitHub Actions: (1)~biên dịch với \texttt{-Wall -Wextra -Wformat=2 -Wformat-security -Werror=format-security} kết hợp \textbf{ASan/LSan + UBSan}, chạy toàn bộ CTest và phân tích tĩnh \textbf{Cppcheck}; (2)~quét SAST mật mã bằng \textbf{Semgrep} với bộ luật \texttt{p/c} và 8 quy tắc cấm dùng sai mật mã đặc thù của Đồ án~2; (3)~quét rò rỉ bí mật toàn lịch sử Git bằng \textbf{Gitleaks OSS} và lỗ hổng thư viện bằng \textbf{Trivy}.
+
+Bảng~\ref{tab:crypto-test-summary} tổng hợp toàn bộ 6 bộ kiểm thử tự động hiện có trong thư mục \texttt{project\_02\_test/}, trong đó bộ \texttt{crypto\_core\_tests} (9 nhóm kiểm thử chuyên sâu) và \texttt{e2e\_integration\_tests} xác minh trực tiếp phần mật mã lõi, đối chiếu chuẩn quốc tế RFC~7748 / RFC~5869 và luồng chạy thật Client--Server.
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp các bộ kiểm thử tự động (CTest) cho toàn hệ thống và phân hệ Crypto Core}
+\label{tab:crypto-test-summary}
+\begin{tabularx}{\textwidth}{l l X c}
+\toprule
+\textbf{Bộ test (CTest)} & \textbf{Phạm vi} & \textbf{Các kịch bản Positive, Negative và Chuẩn đối chiếu} & \textbf{Kết quả} \\
+\midrule
+\texttt{crypto\_core\_tests} & Mật mã lõi \& E2EE & AES-256-GCM (thường, 0B, AAD, khác Nonce; sửa 1B ciphertext/tag/nonce, sai key/AAD); đóng gói 28B+; tệp nhị phân 140~KiB có \texttt{0x00} (single-pass metadata, ghi đè tại chỗ, Verify-Before-Write sửa Nonce/Ciphertext/Tag/nối byte rác/sai AAD/tráo DEK); X25519 + HKDF bọc/mở DEK + E2EE Ephemeral--Ephemeral trực tiếp + từ chối điểm 0; \texttt{scrypt}; KAT chuẩn \textbf{RFC~7748} \& \textbf{RFC~5869}; \texttt{SecureBytes} zeroize, \texttt{CRYPTO\_memcmp}, SHA-256 NIST, Base64/Base64URL bảo mật. & \textbf{PASS} \\
+\texttt{e2e\_integration\_tests} & Tích hợp Live E2E & Khởi chạy Server thật trên \texttt{127.0.0.1} + \texttt{ApiClient}: đăng ký/đăng nhập (400 mật khẩu yếu, 401 sai mật khẩu), tải lên \texttt{.pdf} mã hóa và kiểm chứng trực tiếp tệp \texttt{.enc} trên đĩa Server không lộ bản rõ (Zero-Knowledge), chia sẻ \texttt{\#key=} giới hạn 1 lượt (lượt 2 trả 410), hủy chia sẻ (410), chia sẻ E2EE cho Bob (401/403 với Eve, 200 và giải mã đúng với Bob), xóa ghi chú xóa sạch \texttt{.enc} + cascade link, đăng xuất vô hiệu hóa JWT (401). & \textbf{PASS} \\
+\texttt{db\_schema\_and\_server\_stack} & Schema DB \& Stack & Kiểm tra 5 PRAGMA SQLite, ràng buộc \texttt{CHECK} (chặn AES-ECB), cập nhật nguyên tử lượt xem, \texttt{ON DELETE CASCADE}, tích hợp \texttt{jwt-cpp} / \texttt{nlohmann/json}. & \textbf{PASS} \\
+\texttt{access\_control\_and\_sharing} & Phân quyền \& Link & Kiểm thử vòng đời URL tạm thời, thứ tự 5 bước kiểm tra (404/410/401/403), dọn dẹp nền và truy cập đồng thời. & \textbf{PASS} \\
+\texttt{client\_module\_tests} & Client App & Kiểm thử \texttt{SessionManager} xóa RAM, phân tích URL \texttt{\#key=}, và luồng upload/share/E2EE/revoke ở chế độ mock. & \textbf{PASS} \\
+\texttt{server\_api\_tests} & Server API \& Auth & Kiểm thử API REST, khóa công khai X25519 độc hại, IDOR (403), Path Traversal (400), tranh chấp đồng thời 2 luồng cho lượt xem cuối và hết hạn JWT. & \textbf{PASS} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Đề xuất cải tiến trong tương lai}
+
+\begin{enumerate}
+    \item \textbf{Mã hóa cả siêu dữ liệu tên tệp (\texttt{original\_filename}):} Hiện tại máy chủ vẫn nhìn thấy tên tệp gốc để hiển thị danh sách ghi chú. Có thể nâng cấp để Client mã hóa tên tệp và loại MIME bằng cùng DEK (hoặc khóa dẫn xuất phụ từ DEK qua HKDF) nhằm đạt mức bảo vệ \textit{Zero-Knowledge} toàn diện hơn đối với cả siêu dữ liệu.
+    \item \textbf{Đồng bộ hóa kho khóa cục bộ (Encrypted Vault) giữa nhiều thiết bị:} Tích hợp mô hình kho khóa cục bộ mã hóa bằng AES-256-GCM + scrypt trực tiếp vào giao diện Client TUI/CLI và hỗ trợ đồng bộ bản sao kho khóa đã mã hóa lên máy chủ (Zero-Knowledge Key Backup), giúp người dùng đăng nhập từ thiết bị mới vẫn giữ được khóa bí mật X25519 dài hạn và danh sách DEK cá nhân.
+    \item \textbf{Lộ trình lai mật mã hậu lượng tử (\textit{Hybrid Post-Quantum Key Exchange}):} Do X25519 có thể bị đe dọa trong tương lai bởi kịch bản thu thập trước--giải mã sau (\textit{Harvest Now, Decrypt Later}) trên máy tính lượng tử, hệ thống có thể mở rộng bước trao đổi khóa E2EE theo hướng lai kết hợp \textbf{X25519 + ML-KEM-768} (chuẩn NIST FIPS~203) thông qua nhà cung cấp thuật toán của OpenSSL~3.5+, trộn hai bí mật chung qua HKDF-SHA256 để bảo toàn độ an toàn ngay cả khi một trong hai bài toán bị phá vỡ.
+\end{enumerate}

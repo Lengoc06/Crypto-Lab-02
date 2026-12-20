@@ -712,6 +712,7 @@ ApiResult ApiClient::create_share(const std::string& jwt_token,
     }
     if (is_e2ee) {
         payload["e2ee_ephemeral_pub_b64"] = eph_pub_b64;
+        payload["e2ee_kdf_salt_b64"] = kdf_salt_b64;
         payload["wrapped_dek_b64"] = wrapped_dek_b64;
         payload["dh_sender_ephemeral_pub_b64"] = eph_pub_b64;
         payload["dh_kdf_salt_b64"] = kdf_salt_b64;
@@ -838,6 +839,7 @@ ApiResult ApiClient::access_share(const std::string& share_token, const std::str
         };
         if (share.is_e2ee) {
             data["e2ee_ephemeral_pub_b64"] = share.dh_sender_ephemeral_pub_b64;
+            data["e2ee_kdf_salt_b64"] = share.dh_kdf_salt_b64;
             data["wrapped_dek_b64"] = share.wrapped_dek_b64;
             data["dh_sender_ephemeral_pub_b64"] = share.dh_sender_ephemeral_pub_b64;
             data["dh_kdf_salt_b64"] = share.dh_kdf_salt_b64;

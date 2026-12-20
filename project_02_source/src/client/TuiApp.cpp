@@ -4,9 +4,12 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <optional>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -125,6 +128,33 @@ std::string json_id_to_string(const nlohmann::json& val) {
     return "";
 }
 
+std::string format_created_at_field(const nlohmann::json& item) {
+    if (!item.contains("created_at")) {
+        return "";
+    }
+    const auto& val = item["created_at"];
+    if (val.is_string()) {
+        return val.get<std::string>();
+    }
+    if (val.is_number_integer()) {
+        const auto epoch = static_cast<std::time_t>(val.get<long long>());
+        std::tm utc_tm{};
+#if defined(_WIN32)
+        if (gmtime_s(&utc_tm, &epoch) != 0) {
+            return std::to_string(val.get<long long>());
+        }
+#else
+        if (gmtime_r(&epoch, &utc_tm) == nullptr) {
+            return std::to_string(val.get<long long>());
+        }
+#endif
+        std::ostringstream oss;
+        oss << std::put_time(&utc_tm, "%Y-%m-%dT%H:%M:%SZ");
+        return oss.str();
+    }
+    return "";
+}
+
 std::optional<crypto_lab02::crypto::WrappedDekPackage> extract_wrapped_dek_package(
     const nlohmann::json& data) {
     if (!data.is_object()) {
@@ -142,10 +172,14 @@ std::optional<crypto_lab02::crypto::WrappedDekPackage> extract_wrapped_dek_packa
         return std::nullopt;
     }
 
-    if (!data.contains("dh_kdf_salt_b64") || !data["dh_kdf_salt_b64"].is_string()) {
+    std::string salt_b64;
+    if (data.contains("dh_kdf_salt_b64") && data["dh_kdf_salt_b64"].is_string()) {
+        salt_b64 = data["dh_kdf_salt_b64"].get<std::string>();
+    } else if (data.contains("e2ee_kdf_salt_b64") && data["e2ee_kdf_salt_b64"].is_string()) {
+        salt_b64 = data["e2ee_kdf_salt_b64"].get<std::string>();
+    } else {
         return std::nullopt;
     }
-    const std::string salt_b64 = data["dh_kdf_salt_b64"].get<std::string>();
 
     const auto eph_pub_opt = crypto_lab02::crypto::CryptoCore::base64_decode(eph_pub_b64);
     const auto salt_opt = crypto_lab02::crypto::CryptoCore::base64_decode(salt_b64);
@@ -298,9 +332,7 @@ void TuiApp::refresh_notes(bool announce_status) {
                     : ((item.contains("original_filename") && item["original_filename"].is_string())
                            ? item["original_filename"].get<std::string>()
                            : "(unnamed)");
-            note.created_at = (item.contains("created_at") && item["created_at"].is_string())
-                                  ? item["created_at"].get<std::string>()
-                                  : "";
+            note.created_at = format_created_at_field(item);
             const bool has_dek = session_.has_note_dek(note.note_id);
             std::string label =
                 note.filename + "  [" + note.note_id + "]  " + (has_dek ? "(DEK ready)" : "(no DEK)");
@@ -380,6 +412,11 @@ void TuiApp::on_register_submit() {
     if (username.empty() || register_password_.empty()) {
         wipe_string(register_password_);
         set_status(StatusLevel::Error, "Username and password are required.");
+        return;
+    }
+    if (register_password_.size() < 12 || register_password_.size() > 1024) {
+        wipe_string(register_password_);
+        set_status(StatusLevel::Error, "Password must be between 12 and 1024 characters.");
         return;
     }
 
@@ -624,13 +661,16 @@ void TuiApp::on_create_share_for_selected_note() {
         }
 
         const std::string token = res.data["share_token"].get<std::string>();
-        std::string share_base_url = make_base_url() + "/share/" + token;
+        std::string share_base_url = make_base_url() + "/api/v1/shares/" + token;
         if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
             !res.data["share_url"].get<std::string>().empty()) {
             share_base_url = res.data["share_url"].get<std::string>();
             const std::size_t hash_pos = share_base_url.find('#');
             if (hash_pos != std::string::npos) {
                 share_base_url.resize(hash_pos);
+            }
+            if (!share_base_url.empty() && share_base_url.front() == '/') {
+                share_base_url = make_base_url() + share_base_url;
             }
         }
         std::string dek_b64url =
@@ -708,10 +748,13 @@ void TuiApp::on_create_share_for_selected_note() {
     }
 
     const std::string token = res.data["share_token"].get<std::string>();
-    std::string share_display_url = make_base_url() + "/share/" + token;
+    std::string share_display_url = make_base_url() + "/api/v1/shares/" + token;
     if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
         !res.data["share_url"].get<std::string>().empty()) {
         share_display_url = res.data["share_url"].get<std::string>();
+        if (!share_display_url.empty() && share_display_url.front() == '/') {
+            share_display_url = make_base_url() + share_display_url;
+        }
     }
     wipe_string(last_share_url_);
     last_share_kind_ = "E2EE Share for '" + recipient + "'";
@@ -789,7 +832,8 @@ void TuiApp::on_open_share_submit() {
         return;
     }
 
-    const std::string jwt = session_.is_authenticated() ? session_.jwt_token() : "";
+    static const std::string empty_jwt;
+    const std::string& jwt = session_.is_authenticated() ? session_.jwt_token() : empty_jwt;
     const ApiResult res = api_client_.access_share(parsed_opt->token, jwt);
     if (!res.ok) {
         wipe_string(parsed_opt->key_b64url);

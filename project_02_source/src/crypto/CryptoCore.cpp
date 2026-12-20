@@ -1222,7 +1222,7 @@ std::optional<SecureBytes> CryptoCore::compute_x25519_shared_secret(
 
 std::optional<SecureBytes> CryptoCore::derive_session_key_hkdf(
     const SecureBytes& shared_secret,
-    const std::array<std::uint8_t, HKDF_SALT_SIZE>& salt,
+    const Bytes& salt,
     std::string_view info,
     std::size_t output_len) {
     if (shared_secret.empty() || output_len == 0) {
@@ -1240,17 +1240,17 @@ std::optional<SecureBytes> CryptoCore::derive_session_key_hkdf(
     }
 
     char digest_name[] = "SHA256";
-    std::uint8_t empty_info_byte = 0;
-    void* info_ptr = info.empty() ? static_cast<void*>(&empty_info_byte)
+    std::uint8_t empty_byte = 0;
+    void* salt_ptr = salt.empty() ? static_cast<void*>(&empty_byte)
+                                  : const_cast<void*>(static_cast<const void*>(salt.data()));
+    void* info_ptr = info.empty() ? static_cast<void*>(&empty_byte)
                                   : const_cast<void*>(static_cast<const void*>(info.data()));
     std::array<OSSL_PARAM, 5> params = {
         OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest_name, 0),
         OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY,
                                           const_cast<std::uint8_t*>(shared_secret.data()),
                                           shared_secret.size()),
-        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT,
-                                          const_cast<std::uint8_t*>(salt.data()),
-                                          salt.size()),
+        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, salt_ptr, salt.size()),
         OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, info_ptr, info.size()),
         OSSL_PARAM_construct_end(),
     };
@@ -1262,6 +1262,15 @@ std::optional<SecureBytes> CryptoCore::derive_session_key_hkdf(
     }
 
     return derived;
+}
+
+std::optional<SecureBytes> CryptoCore::derive_session_key_hkdf(
+    const SecureBytes& shared_secret,
+    const std::array<std::uint8_t, HKDF_SALT_SIZE>& salt,
+    std::string_view info,
+    std::size_t output_len) {
+    const Bytes salt_vec(salt.begin(), salt.end());
+    return derive_session_key_hkdf(shared_secret, salt_vec, info, output_len);
 }
 
 std::optional<WrappedDekPackage> CryptoCore::wrap_dek_e2ee(

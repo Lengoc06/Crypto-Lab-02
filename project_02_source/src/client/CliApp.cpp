@@ -4,8 +4,11 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <utility>
 
 #if defined(_WIN32)
@@ -124,6 +127,33 @@ std::string json_id_to_string(const nlohmann::json& val) {
     return "";
 }
 
+std::string format_created_at_field(const nlohmann::json& item) {
+    if (!item.contains("created_at")) {
+        return "";
+    }
+    const auto& val = item["created_at"];
+    if (val.is_string()) {
+        return val.get<std::string>();
+    }
+    if (val.is_number_integer()) {
+        const auto epoch = static_cast<std::time_t>(val.get<long long>());
+        std::tm utc_tm{};
+#if defined(_WIN32)
+        if (gmtime_s(&utc_tm, &epoch) != 0) {
+            return std::to_string(val.get<long long>());
+        }
+#else
+        if (gmtime_r(&epoch, &utc_tm) == nullptr) {
+            return std::to_string(val.get<long long>());
+        }
+#endif
+        std::ostringstream oss;
+        oss << std::put_time(&utc_tm, "%Y-%m-%dT%H:%M:%SZ");
+        return oss.str();
+    }
+    return "";
+}
+
 std::optional<crypto_lab02::crypto::WrappedDekPackage> extract_wrapped_dek_package(
     const nlohmann::json& data) {
     if (!data.is_object()) {
@@ -141,10 +171,14 @@ std::optional<crypto_lab02::crypto::WrappedDekPackage> extract_wrapped_dek_packa
         return std::nullopt;
     }
 
-    if (!data.contains("dh_kdf_salt_b64") || !data["dh_kdf_salt_b64"].is_string()) {
+    std::string salt_b64;
+    if (data.contains("dh_kdf_salt_b64") && data["dh_kdf_salt_b64"].is_string()) {
+        salt_b64 = data["dh_kdf_salt_b64"].get<std::string>();
+    } else if (data.contains("e2ee_kdf_salt_b64") && data["e2ee_kdf_salt_b64"].is_string()) {
+        salt_b64 = data["e2ee_kdf_salt_b64"].get<std::string>();
+    } else {
         return std::nullopt;
     }
-    const std::string salt_b64 = data["dh_kdf_salt_b64"].get<std::string>();
 
     const auto eph_pub_opt = crypto_lab02::crypto::CryptoCore::base64_decode(eph_pub_b64);
     const auto salt_opt = crypto_lab02::crypto::CryptoCore::base64_decode(salt_b64);
@@ -477,9 +511,10 @@ void CliApp::handle_register() {
         return;
     }
 
-    std::string password = read_password_masked("Password: ");
-    if (password.empty()) {
-        out_ << "Error: Password cannot be empty.\n";
+    std::string password = read_password_masked("Password (min 12 chars): ");
+    if (password.size() < 12 || password.size() > 1024) {
+        wipe_string(password);
+        out_ << "Error: Password must be between 12 and 1024 characters.\n";
         return;
     }
 
@@ -518,9 +553,10 @@ void CliApp::handle_login() {
         return;
     }
 
-    std::string password = read_password_masked("Password: ");
-    if (password.empty()) {
-        out_ << "Error: Password cannot be empty.\n";
+    std::string password = read_password_masked("Password (min 12 chars): ");
+    if (password.size() < 12 || password.size() > 1024) {
+        wipe_string(password);
+        out_ << "Error: Password must be between 12 and 1024 characters.\n";
         return;
     }
 
@@ -670,10 +706,7 @@ void CliApp::handle_list_notes() {
                 : ((item.contains("original_filename") && item["original_filename"].is_string())
                        ? item["original_filename"].get<std::string>()
                        : "(unnamed)");
-        const std::string created_at =
-            (item.contains("created_at") && item["created_at"].is_string())
-                ? item["created_at"].get<std::string>()
-                : "";
+        const std::string created_at = format_created_at_field(item);
         const bool has_dek = session_.has_note_dek(note_id);
         out_ << "  - ID: " << note_id << " | File: " << filename;
         if (!created_at.empty()) {
@@ -858,13 +891,16 @@ void CliApp::handle_share_note() {
         }
 
         const std::string share_token = res.data["share_token"].get<std::string>();
-        std::string share_base_url = make_base_url() + "/share/" + share_token;
+        std::string share_base_url = make_base_url() + "/api/v1/shares/" + share_token;
         if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
             !res.data["share_url"].get<std::string>().empty()) {
             share_base_url = res.data["share_url"].get<std::string>();
             const std::size_t hash_pos = share_base_url.find('#');
             if (hash_pos != std::string::npos) {
                 share_base_url.resize(hash_pos);
+            }
+            if (!share_base_url.empty() && share_base_url.front() == '/') {
+                share_base_url = make_base_url() + share_base_url;
             }
         }
         std::string dek_b64url = crypto_lab02::crypto::CryptoCore::base64url_encode(
@@ -943,10 +979,13 @@ void CliApp::handle_share_note() {
     }
 
     const std::string share_token = res.data["share_token"].get<std::string>();
-    std::string share_display_url = make_base_url() + "/share/" + share_token;
+    std::string share_display_url = make_base_url() + "/api/v1/shares/" + share_token;
     if (res.data.contains("share_url") && res.data["share_url"].is_string() &&
         !res.data["share_url"].get<std::string>().empty()) {
         share_display_url = res.data["share_url"].get<std::string>();
+        if (!share_display_url.empty() && share_display_url.front() == '/') {
+            share_display_url = make_base_url() + share_display_url;
+        }
     }
     out_ << "E2EE share created for recipient '" << recipient << "':\n"
          << "  Share Token : " << share_token << "\n"
@@ -980,7 +1019,8 @@ void CliApp::handle_open_share_link() {
     }
 
     // Only send share token to Server; #key= fragment NEVER leaves the client.
-    const std::string jwt = session_.is_authenticated() ? session_.jwt_token() : "";
+    static const std::string empty_jwt;
+    const std::string& jwt = session_.is_authenticated() ? session_.jwt_token() : empty_jwt;
     const ApiResult res = api_client_.access_share(parsed_opt->token, jwt);
     if (!res.ok) {
         wipe_string(parsed_opt->key_b64url);
