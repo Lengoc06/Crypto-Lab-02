@@ -852,6 +852,64 @@ void test_e2ee_ephemeral_ephemeral_direct_file_encryption() {
                  "Session keys must be empty after clear()");
 }
 
+void test_large_binary_file_streaming_5mb() {
+    constexpr std::size_t kFiveMegabytes = 5U * 1024U * 1024U;
+    std::filesystem::path temp_dir_path;
+
+    {
+        TempDirGuard tmp;
+        temp_dir_path = tmp.path();
+
+        const SecureBytes dek = CryptoCore::generate_dek();
+        Bytes large_data(kFiveMegabytes);
+        for (std::size_t i = 0; i < kFiveMegabytes; ++i) {
+            large_data[i] = static_cast<std::uint8_t>((i * 131U + (i >> 8) + (i >> 16)) & 0xFFU);
+        }
+        // Inject explicit NUL and 0xFF binary markers at boundaries
+        large_data[0] = 0x00U;
+        large_data[1] = 0xFFU;
+        large_data[65536] = 0x00U;
+        large_data[kFiveMegabytes - 1] = 0x00U;
+
+        const auto plain_path = tmp.path() / "large_5mb.bin";
+        const auto enc_path = tmp.path() / "large_5mb.bin.enc";
+        const auto dec_path = tmp.path() / "large_5mb_dec.bin";
+
+        write_binary_file(plain_path, large_data);
+        const auto orig_sha = CryptoCore::sha256_file_hex(plain_path);
+        require_true(orig_sha.has_value() && orig_sha->size() == 64,
+                     "Failed to compute SHA-256 of 5 MB original file");
+
+        FileEncryptionMetadata meta{};
+        require_true(CryptoCore::encrypt_file(plain_path, enc_path, dek, {}, &meta),
+                     "Streaming encrypt_file failed for 5 MB binary file");
+
+        const std::uintmax_t expected_enc_size =
+            AES_GCM_NONCE_SIZE + kFiveMegabytes + AES_GCM_TAG_SIZE;
+        require_true(std::filesystem::file_size(enc_path) == expected_enc_size &&
+                         meta.encrypted_file_size == expected_enc_size,
+                     "5 MB encrypted file size mismatch");
+
+        const auto enc_sha = CryptoCore::sha256_file_hex(enc_path);
+        require_true(enc_sha.has_value() && *enc_sha == meta.ciphertext_sha256,
+                     "5 MB encrypted file SHA-256 metadata mismatch");
+
+        require_true(CryptoCore::decrypt_file(enc_path, dec_path, dek),
+                     "Streaming decrypt_file failed for 5 MB binary file");
+        require_true(std::filesystem::file_size(dec_path) == kFiveMegabytes,
+                     "5 MB decrypted file size mismatch");
+
+        const auto dec_sha = CryptoCore::sha256_file_hex(dec_path);
+        require_true(dec_sha.has_value() && *dec_sha == *orig_sha,
+                     "5 MB decrypted file SHA-256 mismatch");
+        require_true(read_binary_file(dec_path) == large_data,
+                     "5 MB decrypted file content mismatch");
+    }
+
+    require_true(!std::filesystem::exists(temp_dir_path),
+                 "Temporary 5 MB test files were not cleaned up");
+}
+
 }  // namespace
 
 int main() {
@@ -865,6 +923,7 @@ int main() {
         test_password_kdf_scrypt();
         test_rfc_kat_vectors();
         test_e2ee_ephemeral_ephemeral_direct_file_encryption();
+        test_large_binary_file_streaming_5mb();
         std::cout << "[PASS] crypto_core_tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
