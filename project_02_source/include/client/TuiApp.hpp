@@ -55,6 +55,7 @@ private:
     void on_create_share_for_selected_note();
     void on_revoke_share_submit();
     void on_delete_selected_note();
+    void on_save_share_url_to_file();
     void on_clear_share_result();
     void on_logout();
 
@@ -103,7 +104,8 @@ private:
 
     // Status bar
     StatusLevel status_level_ = StatusLevel::Info;
-    std::string status_message_ = "Ready. Use Tab / Arrow keys to navigate, Enter to submit.";
+    std::string status_message_ =
+        "Ready. Tab/Arrows: navigate | Enter: next/submit | F1-F3: tabs | Ctrl+Q/F10: quit.";
 };
 
 }  // namespace crypto_lab02::client
