@@ -101,6 +101,7 @@ void run() {
     auto bad_key = registration("charlie", alice_keys);
     bad_key["public_key"] = CryptoCore::base64_encode(crypto::Bytes(32));
     expect(server.request("POST", "/api/v1/auth/register", bad_key), 400);
+    expect(server.request("POST", "/api/v1/auth/register", registration("", alice_keys)), 400);
     expect(server.request("POST", "/api/v1/auth/register", registration("ab", alice_keys)), 400);
     expect(server.request("POST", "/api/v1/auth/register",
                           registration(std::string(65, 'a'), alice_keys)), 400);

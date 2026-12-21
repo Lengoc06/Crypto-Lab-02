@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -42,6 +43,7 @@ private:
     void set_status(StatusLevel level, std::string message);
     void format_share_error(const std::string& action, const ApiResult& res);
     std::string make_base_url() const;
+    void wipe_and_remove_saved_share_url_file() noexcept;
     void clear_sensitive_ui_buffers() noexcept;
 
     void refresh_notes(bool announce_status = false);
@@ -55,6 +57,7 @@ private:
     void on_create_share_for_selected_note();
     void on_revoke_share_submit();
     void on_delete_selected_note();
+    void on_copy_share_url();
     void on_save_share_url_to_file();
     void on_clear_share_result();
     void on_logout();
@@ -98,6 +101,7 @@ private:
     std::string last_share_kind_;
     std::string last_share_token_;
     std::string last_share_url_;
+    std::filesystem::path saved_share_url_path_;
 
     // Dashboard: Upload Note state
     std::string upload_file_path_;
