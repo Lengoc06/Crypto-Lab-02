@@ -8,10 +8,17 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <optional>
 #include <sstream>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include <ftxui/component/captured_mouse.hpp>
 #include <ftxui/component/component.hpp>
@@ -615,12 +622,45 @@ std::optional<crypto_lab02::crypto::WrappedDekPackage> extract_wrapped_dek_packa
 TuiApp::TuiApp(const ClientConfig& config) : config_(config), api_client_(config) {}
 
 TuiApp::~TuiApp() noexcept {
+    wipe_and_remove_saved_share_url_file();
     clear_sensitive_ui_buffers();
     session_.clear();
     local_keys_.clear();
 }
 
+void TuiApp::wipe_and_remove_saved_share_url_file() noexcept {
+    if (saved_share_url_path_.empty()) {
+        return;
+    }
+    try {
+        std::error_code ec;
+        const auto file_size = std::filesystem::file_size(saved_share_url_path_, ec);
+        if (!ec && file_size > 0) {
+            std::fstream fs(saved_share_url_path_,
+                            std::ios::binary | std::ios::in | std::ios::out);
+            if (fs.is_open()) {
+                constexpr std::size_t kZeroChunkSize = 4096;
+                const std::array<char, kZeroChunkSize> zeros{};
+                std::uintmax_t remaining = file_size;
+                while (remaining > 0 && fs) {
+                    const auto chunk = static_cast<std::streamsize>(
+                        std::min<std::uintmax_t>(remaining, kZeroChunkSize));
+                    fs.write(zeros.data(), chunk);
+                    remaining -= static_cast<std::uintmax_t>(chunk);
+                }
+                fs.flush();
+                fs.close();
+            }
+        }
+        std::filesystem::remove(saved_share_url_path_, ec);
+    } catch (...) {
+        // Destructor/cleanup path must never throw.
+    }
+    saved_share_url_path_.clear();
+}
+
 void TuiApp::clear_sensitive_ui_buffers() noexcept {
+    wipe_and_remove_saved_share_url_file();
     wipe_string(login_password_);
     wipe_string(register_password_);
     wipe_string(share_url_);
@@ -1193,11 +1233,29 @@ void TuiApp::on_delete_selected_note() {
                "Deleted note '" + deleted_name + "' (" + deleted_id + ") and wiped DEK.");
 }
 
+void TuiApp::on_copy_share_url() {
+    if (last_share_url_.empty()) {
+        set_status(StatusLevel::Error, "No active share URL to copy.");
+        return;
+    }
+
+    std::string encoded = crypto_lab02::crypto::CryptoCore::base64_encode(
+        reinterpret_cast<const std::uint8_t*>(last_share_url_.data()), last_share_url_.size());
+    std::cout << "\033]52;c;" << encoded << "\a" << std::flush;
+    wipe_string(encoded);
+
+    set_status(StatusLevel::Success,
+               "Copied share URL to clipboard via OSC 52 (or use 'Save URL to File' if terminal "
+               "blocks OSC 52).");
+}
+
 void TuiApp::on_save_share_url_to_file() {
     if (last_share_url_.empty()) {
         set_status(StatusLevel::Error, "No active share URL to save.");
         return;
     }
+
+    wipe_and_remove_saved_share_url_file();
 
     std::error_code ec;
     const auto temp_dir = std::filesystem::temp_directory_path(ec);
@@ -1206,29 +1264,68 @@ void TuiApp::on_save_share_url_to_file() {
         return;
     }
 
-    const auto out_path = temp_dir / "crypto_lab02_last_share_url.txt";
+    const auto rand_bytes = crypto_lab02::crypto::CryptoCore::random_bytes(16);
+    const std::string suffix = crypto_lab02::crypto::CryptoCore::base64url_encode(rand_bytes);
+    const auto out_path = temp_dir / ("crypto_lab02_share_" + suffix + ".txt");
+
+    std::string payload = last_share_url_ + "\n";
+
+#ifndef _WIN32
+    const int fd = ::open(out_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        wipe_string(payload);
+        set_status(StatusLevel::Error, "Failed to securely create temporary share URL file.");
+        return;
+    }
+
+    bool write_ok = true;
+    std::size_t total_written = 0;
+    while (total_written < payload.size()) {
+        const ssize_t n =
+            ::write(fd, payload.data() + total_written, payload.size() - total_written);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            write_ok = false;
+            break;
+        }
+        total_written += static_cast<std::size_t>(n);
+    }
+    const int close_rc = ::close(fd);
+    wipe_string(payload);
+
+    if (!write_ok || close_rc != 0) {
+        std::filesystem::remove(out_path, ec);
+        set_status(StatusLevel::Error, "Failed to write share URL to temporary file.");
+        return;
+    }
+#else
     std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
+        wipe_string(payload);
         set_status(StatusLevel::Error, "Failed to open file for saving share URL.");
         return;
     }
-    ofs << last_share_url_ << '\n';
+    ofs.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    ofs.flush();
     ofs.close();
+    wipe_string(payload);
     if (!ofs) {
+        std::filesystem::remove(out_path, ec);
         set_status(StatusLevel::Error, "Failed to write share URL to file.");
         return;
     }
+#endif
 
-    std::filesystem::permissions(
-        out_path,
-        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-        std::filesystem::perm_options::replace,
-        ec);
-
-    set_status(StatusLevel::Success, "Saved share URL to: " + out_path.string());
+    saved_share_url_path_ = out_path;
+    set_status(StatusLevel::Success,
+               "Saved share URL (0600) to: " + saved_share_url_path_.string() +
+                   " (auto-wiped on Clear/Logout/Quit).");
 }
 
 void TuiApp::on_clear_share_result() {
+    wipe_and_remove_saved_share_url_file();
     wipe_string(last_share_url_);
     last_share_token_.clear();
     last_share_kind_.clear();
@@ -1674,6 +1771,9 @@ int TuiApp::run() {
     });
     auto revoke_btn = Button(" Revoke ", [this] { on_revoke_share_submit(); });
 
+    auto copy_share_url_btn =
+        Maybe(Button(" Copy URL ", [this] { on_copy_share_url(); }),
+              [this] { return !last_share_url_.empty(); });
     auto save_share_url_btn =
         Maybe(Button(" Save URL to File ", [this] { on_save_share_url_to_file(); }),
               [this] { return !last_share_url_.empty(); });
@@ -1690,7 +1790,7 @@ int TuiApp::run() {
         share_mode_specific_tab,
         create_share_btn,
         Container::Horizontal({revoke_input, revoke_btn}),
-        Container::Horizontal({save_share_url_btn, clear_share_box_btn}),
+        Container::Horizontal({copy_share_url_btn, save_share_url_btn, clear_share_box_btn}),
     });
 
     auto my_notes_renderer = Renderer(my_notes_container, [&] {
@@ -1740,12 +1840,12 @@ int TuiApp::run() {
                 vbox({
                     hbox({text(" Share Result — " + last_share_kind_ + " ") | bold |
                               color(Color::GreenLight),
-                          filler(), save_share_url_btn->Render(), text(" "),
+                          filler(), copy_share_url_btn->Render(), text(" "),
+                          save_share_url_btn->Render(), text(" "),
                           clear_share_box_btn->Render()}),
                     separator(),
                     hbox({text(" Token : ") | dim, text(last_share_token_)}),
-                    text(" URL (wrapped — use 'Save URL to File' for 1-click copyable file):") |
-                        bold,
+                    text(" URL (wrapped — use 'Copy URL' or 'Save URL to File'):") | bold,
                     vbox(std::move(url_lines)) | borderLight,
                 }) |
                 border);
@@ -1997,7 +2097,7 @@ int TuiApp::run() {
                     {nav_menu, sidebar_logout_btn, sidebar_quit_btn, refresh_btn, delete_btn,
                      notes_list_menu, dl_path_input, dl_btn, share_mode_toggle, share_ttl_input,
                      share_views_input, share_extra_focus, create_share_btn, revoke_input,
-                     revoke_btn, save_share_url_btn, clear_share_box_btn},
+                     revoke_btn, copy_share_url_btn, save_share_url_btn, clear_share_box_btn},
                     reverse);
             }
             if (nav_index_ == 1) {

@@ -904,6 +904,29 @@ void test_large_binary_file_streaming_5mb() {
                      "5 MB decrypted file SHA-256 mismatch");
         require_true(read_binary_file(dec_path) == large_data,
                      "5 MB decrypted file content mismatch");
+
+        // Bit-flip 1 byte inside the 5 MiB encrypted file and verify decryption fails cleanly
+        {
+            std::fstream tamper_stream(enc_path, std::ios::binary | std::ios::in | std::ios::out);
+            require_true(tamper_stream.is_open(), "Failed to open 5 MB .enc file for tampering");
+            const std::streamoff flip_offset =
+                static_cast<std::streamoff>(AES_GCM_NONCE_SIZE + (kFiveMegabytes / 2));
+            tamper_stream.seekg(flip_offset);
+            char byte_val = 0;
+            tamper_stream.read(&byte_val, 1);
+            require_true(tamper_stream.good(), "Failed to read byte for 5 MB tamper test");
+            byte_val = static_cast<char>(static_cast<unsigned char>(byte_val) ^ 0x01U);
+            tamper_stream.seekp(flip_offset);
+            tamper_stream.write(&byte_val, 1);
+            tamper_stream.flush();
+            require_true(tamper_stream.good(), "Failed to write flipped byte for 5 MB tamper test");
+        }
+
+        const auto tampered_out_path = tmp.path() / "large_5mb_tampered_out.bin";
+        require_true(!CryptoCore::decrypt_file(enc_path, tampered_out_path, dek),
+                     "decrypt_file must reject 1-bit tampered 5 MB .enc file");
+        require_true(!std::filesystem::exists(tampered_out_path),
+                     "Failed 5 MB decrypt_file must not leave corrupted output file");
     }
 
     require_true(!std::filesystem::exists(temp_dir_path),

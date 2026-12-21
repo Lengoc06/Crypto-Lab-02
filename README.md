@@ -45,8 +45,10 @@ export APP_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32)
 ./build/crypto_tui --host 127.0.0.1 --port 8080  # Kết nối server thật
 ```
 - `Tab` / `Shift+Tab` hoặc `↑` `↓`: Di chuyển giữa các tab, ô nhập và nút bấm
-- `Enter`: Xác nhận / bấm nút
-- `Esc` / `Ctrl+C` (hoặc chọn `Quit`): Thoát chương trình an toàn (tự xóa token & key khỏi RAM)
+- `Enter`: Chuyển ô tiếp theo / xác nhận / bấm nút
+- `F1`–`F3`: Chuyển nhanh giữa các tab / panel
+- `Esc`: Quay focus về menu / hủy thao tác
+- `Ctrl+Q` / `F10` (hoặc chọn `Quit`): Thoát chương trình an toàn (tự xóa token, key & file URL tạm khỏi RAM/đĩa)
 
 ### 3. Client CLI (`crypto_client` — đa nền tảng)
 ```bash
