@@ -1,0 +1,236 @@
+% Phần của Sử Trường Giang (24127005). Nạp bằng \input từ báo cáo chính.
+% Tương thích XeLaTeX và fit_hcmus.sty, dùng các môi trường LaTeX chuẩn.
+\section{Xác thực người dùng và quản lý phiên}
+\label{sec:lab02-server-auth}
+
+Phân hệ xác thực thực hiện ba thao tác chính là đăng ký, đăng nhập và đăng xuất. Sau khi xác thực mật khẩu, Server cấp token cho Client. Trong các yêu cầu tiếp theo, token gắn yêu cầu với một tài khoản cụ thể. API ghi chú dựa trên danh tính đó để kiểm tra quyền sở hữu trước khi cho phép đọc hoặc xóa tệp.
+
+\subsection{Đăng ký tài khoản và bảo vệ mật khẩu}
+
+Khi đăng ký, Client gửi tên tài khoản, mật khẩu và khóa công khai X25519. Server kiểm tra định dạng các trường đầu vào. Tên tài khoản hợp lệ có độ dài từ 3 đến 64 ký tự, gồm chữ cái ASCII, chữ số, dấu gạch dưới hoặc dấu gạch nối. Mật khẩu có độ dài từ 12 đến 1024 byte. Tên tài khoản được kiểm tra trùng không phân biệt chữ hoa và chữ thường.
+
+Mật khẩu được xử lý theo ba bước trước khi ghi vào cơ sở dữ liệu.
+
+\begin{enumerate}
+    \item \textbf{Sinh salt.} Server lấy 16 byte ngẫu nhiên riêng cho mỗi tài khoản. Salt được lưu trong SQLite để có thể xác minh mật khẩu ở lần đăng nhập sau.
+    \item \textbf{Áp dụng pepper.} Server dùng HMAC-SHA-256 với pepper từ cấu hình để xử lý mật khẩu. Pepper được cung cấp qua biến môi trường khi khởi động.
+    \item \textbf{Dẫn xuất giá trị kiểm tra.} Đầu ra bước trước và salt được đưa vào scrypt của OpenSSL với tham số $N=2^{17}$, $r=8$ và $p=1$. SQLite lưu giá trị dẫn xuất kèm tham số và salt. Mật khẩu gốc chỉ được dùng trong quá trình xử lý yêu cầu.
+\end{enumerate}
+
+Thông tin tài khoản và khóa công khai được lưu sau khi yêu cầu vượt qua các bước kiểm tra. Server trả mã 201 nếu đăng ký thành công, 400 nếu dữ liệu đầu vào không hợp lệ và 409 nếu tên tài khoản đã tồn tại.
+
+\subsubsection{Dữ liệu xác thực và cấu hình máy chủ}
+
+Bảng tài khoản lưu giá trị dẫn xuất, thông số scrypt và salt. Bước so sánh khi đăng nhập dùng giá trị dẫn xuất, vì vậy Server cần cùng pepper khi tiếp tục sử dụng cơ sở dữ liệu tài khoản đã tạo trước đó. Server đọc pepper từ biến môi trường \texttt{APP\_PASSWORD\_PEPPER} và đọc khóa ký JWT từ \texttt{APP\_JWT\_SECRET}. Hai giá trị phải khác nhau và có độ dài tối thiểu 32 byte. Khi tra cứu khóa công khai cho luồng chia sẻ đầu cuối, API yêu cầu một phiên hợp lệ và trả khóa công khai gắn với tài khoản đích. Khóa riêng thuộc về Client của tài khoản đó.
+
+\subsection{Đăng nhập, xác thực và thu hồi JWT}
+
+Khi nhận yêu cầu đăng nhập, Server truy xuất salt và giá trị dẫn xuất đã lưu của tài khoản. Server thực hiện lại quá trình dẫn xuất với mật khẩu nhận được rồi đối chiếu hai giá trị bằng phép so sánh thời gian hằng. Nếu thông tin đăng nhập sai, Client nhận phản hồi 401. Nếu hợp lệ, Server cấp JWT ký bằng HS256, với thời hạn 3600 giây kể từ lúc phát hành.
+
+Mỗi JWT chứa mã tài khoản, thời điểm phát hành, thời điểm hết hạn và mã định danh riêng \texttt{jti}. Server lưu bản băm SHA-256 của \texttt{jti} cùng trạng thái phiên trong SQLite. Khóa ký JWT và pepper là hai bí mật cấu hình riêng. Hình~\ref{fig:lab02-auth-sequence} minh họa trường hợp đăng nhập và truy cập thành công.
+
+\begin{figure}[htbp]
+    \centering
+    \setlength{\unitlength}{0.85mm}
+    \footnotesize
+    \begin{picture}(150,102)(0,-10)
+        \put(1,80){\framebox(32,11){\textbf{Client}}}
+        \put(56,80){\framebox(38,11){\textbf{Server}}}
+        \put(117,80){\framebox(32,11){\textbf{SQLite}}}
+        \put(17,80){\line(0,-1){88}}
+        \put(75,80){\line(0,-1){88}}
+        \put(133,80){\line(0,-1){88}}
+        \put(46,77){\makebox(0,0)[b]{Đăng nhập}}
+        \put(17,75){\vector(1,0){58}}
+        \put(104,67){\makebox(0,0)[b]{Tra cứu tài khoản}}
+        \put(75,65){\vector(1,0){58}}
+        \put(104,57){\makebox(0,0)[b]{Giá trị kiểm tra và salt}}
+        \put(133,55){\vector(-1,0){58}}
+        \put(104,47){\makebox(0,0)[b]{Lưu phiên hợp lệ}}
+        \put(75,45){\vector(1,0){58}}
+        \put(46,37){\makebox(0,0)[b]{Trả JWT và thời hạn}}
+        \put(75,35){\vector(-1,0){58}}
+        \put(46,27){\makebox(0,0)[b]{Yêu cầu kèm JWT}}
+        \put(17,25){\vector(1,0){58}}
+        \put(104,17){\makebox(0,0)[b]{Kiểm tra trạng thái phiên}}
+        \put(75,15){\vector(1,0){58}}
+        \put(104,7){\makebox(0,0)[b]{Trả trạng thái phiên}}
+        \put(133,5){\vector(-1,0){58}}
+        \put(46,-3){\makebox(0,0)[b]{Trả kết quả xử lý}}
+        \put(75,-5){\vector(-1,0){58}}
+    \end{picture}
+    \caption{Trình tự đăng nhập và sử dụng phiên tại API được bảo vệ}
+    \label{fig:lab02-auth-sequence}
+\end{figure}
+
+\subsubsection{Trường thông tin của token phiên}
+
+JWT mang các thông tin cần thiết để Server xác định bên phát hành, tài khoản và phiên tương ứng. Bảng~\ref{tab:lab02-auth-claims} trình bày các trường được sử dụng trong bản cài đặt. Token xác thực có thể được đọc ở dạng văn bản bởi bên giữ token. Client cần giữ token phiên như một thông tin xác thực nhạy cảm.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Các trường JWT được sử dụng trong quản lý phiên}
+    \label{tab:lab02-auth-claims}
+    \begin{tabular}{@{}p{.14\linewidth}p{.29\linewidth}p{.51\linewidth}@{}}
+        \hline
+        \textbf{Trường} & \textbf{Ý nghĩa} & \textbf{Cách Server sử dụng} \\
+        \hline
+        \texttt{iss} & Bên phát hành. & Đối chiếu tên bên phát hành đã cấu hình cho ứng dụng. \\
+        \texttt{sub} & Chủ thể của token. & Xác định tài khoản theo mã người dùng và đối chiếu với bản ghi phiên. \\
+        \texttt{jti} & Mã định danh token. & Tính bản băm SHA-256 để tìm bản ghi phiên trong SQLite. \\
+        \texttt{iat} & Thời điểm phát hành. & Kiểm tra sự hiện diện của trường và lưu thời điểm cấp khi tạo phiên. \\
+        \texttt{exp} & Thời điểm hết hạn. & Yêu cầu thời điểm hiện tại nhỏ hơn thời điểm hết hạn và đối chiếu hạn với bản ghi phiên. \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsubsection{Trạng thái phiên và phân quyền thao tác}
+
+Với mỗi yêu cầu cần đăng nhập, Server thực hiện hai bước kiểm tra.
+
+\begin{enumerate}
+    \item \textbf{Kiểm tra token.} Server lấy JWT dạng Bearer từ tiêu đề \texttt{Authorization} và kiểm tra chữ ký HS256, bên phát hành, thông tin định danh và thời hạn.
+    \item \textbf{Đối chiếu phiên.} Server tra bản ghi theo bản băm của \texttt{jti}. Phiên hợp lệ khi tài khoản và thời điểm hết hạn khớp, đồng thời phiên chưa bị thu hồi.
+\end{enumerate}
+
+Khi đăng xuất, Server ghi thời điểm thu hồi vào bản ghi phiên. Cách lưu trạng thái này cho phép từ chối JWT đã đăng xuất ngay cả khi chữ ký còn hợp lệ và thời hạn ghi trong token vẫn chưa tới. API trả 401 khi phiên không hợp lệ. Với API đọc hoặc xóa ghi chú cá nhân, Server trả 403 nếu phiên hợp lệ nhưng tài khoản gọi API không sở hữu ghi chú.
+
+Mỗi lần đăng nhập thành công tạo một bản ghi phiên riêng. Khi đăng xuất, Server cập nhật bản ghi trùng với định danh của phiên gửi yêu cầu. Phiên chuyển sang trạng thái hết hạn ngay tại mốc \texttt{exp}. Tác vụ nền định kỳ dọn các bản ghi phiên có hạn nhỏ hơn hoặc bằng thời điểm hiện tại, còn việc kiểm tra hạn đã diễn ra tại từng yêu cầu. Do đó, quyết định từ chối phiên hết hạn có hiệu lực ngay cả khi tác vụ dọn dẹp chưa xóa bản ghi.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Kết quả xử lý yêu cầu theo trạng thái phiên và quyền}
+    \label{tab:lab02-auth-states}
+    \begin{tabular}{@{}p{.42\linewidth}p{.52\linewidth}@{}}
+        \hline
+        \textbf{Trạng thái} & \textbf{Kết quả với API ghi chú cần đăng nhập} \\
+        \hline
+        Thiếu token, token không hợp lệ hoặc sai chữ ký & 401 tại bước xác thực. \\
+        Token đã tới hạn hoặc phiên đã thu hồi & 401 tại bước xác thực. \\
+        Phiên còn hiệu lực, tài khoản gọi API khác chủ ghi chú & 403 khi đọc hoặc xóa ghi chú cá nhân đã tồn tại. \\
+        Phiên còn hiệu lực, đúng chủ, ghi chú tồn tại & Xử lý thao tác yêu cầu, chẳng hạn trả bản mã khi tải xuống. \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsection{Thách thức khi triển khai}
+
+\begin{itemize}
+    \item \textbf{Thu hồi phiên trước hạn.} Chữ ký cho biết token do máy chủ phát hành. Trạng thái trong SQLite cho biết token còn sử dụng được tại thời điểm yêu cầu đến. Việc kiểm tra cả hai cho phép triển khai đăng xuất có hiệu lực ngay.
+    \item \textbf{Chi phí xác thực đồng thời.} scrypt cần bộ nhớ cho mỗi phép dẫn xuất. Server xử lý tuần tự phần dẫn xuất để giới hạn bộ nhớ dùng đồng thời trong mô hình chạy cục bộ. Cách này làm tăng thời gian chờ khi nhiều yêu cầu xác thực đến cùng lúc. Mốc kiểm thử tập trung vào tính đúng đắn của các luồng chức năng.
+    \item \textbf{Thông báo lỗi đăng nhập nhất quán.} Server dùng cùng thông báo khi tên tài khoản hoặc mật khẩu sai. Với tên có định dạng hợp lệ nhưng chưa có bản ghi, nhánh xử lý vẫn thực hiện phép dẫn xuất với salt thay thế trước khi trả lỗi. Giá trị đã lưu được đối chiếu bằng phép so sánh thời gian hằng khi bản ghi tài khoản hợp lệ.
+\end{itemize}
+
+\subsection{Kiểm thử Server và xác thực}
+\label{subsec:lab02-server-auth-tests}
+
+\subsubsection{Cách tổ chức các bài kiểm thử}
+
+Bộ \texttt{server\_api\_tests} mở Server thật trên một cổng loopback do hệ điều hành cấp, dùng thư mục dữ liệu tạm và gửi yêu cầu HTTP tới API. Mỗi ca đối chiếu mã phản hồi với điều kiện đầu vào. Một số ca kiểm tra thêm dữ liệu trả về, chẳng hạn khóa công khai của người nhận, danh sách ghi chú theo tài khoản và tính nhất quán của gói mã hóa tải xuống. Đồng hồ thử nghiệm có thể điều chỉnh trực tiếp để kiểm tra tại đúng mốc hết hạn của JWT hoặc liên kết.
+
+Bộ \texttt{db\_schema\_and\_server\_stack} chạy với cơ sở dữ liệu trong bộ nhớ để kiểm tra ràng buộc SQLite, cơ chế xóa liên kết theo ghi chú và khả năng tích hợp thư viện JWT, JSON và HTTP. Bộ tích hợp đầu cuối chạy Client với Server thật. Bài kiểm thử kiểm tra bản mã lưu trên đĩa phía Server, rồi đối chiếu tệp mà Client nhận và giải mã với tệp gốc. Các ca tiêu biểu được trình bày trong Bảng~\ref{tab:lab02-auth-test-cases}.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Các kịch bản kiểm thử Server và xác thực tiêu biểu}
+    \label{tab:lab02-auth-test-cases}
+    \begin{tabular}{@{}p{.51\linewidth}p{.29\linewidth}p{.14\linewidth}@{}}
+        \hline
+        \textbf{Kịch bản} & \textbf{Phản hồi dự kiến} & \textbf{Kết quả} \\
+        \hline
+        Đăng ký tài khoản hợp lệ & 201 & Đạt \\
+        Tên tài khoản trùng, khác hoa thường & 409 & Đạt \\
+        Tên tài khoản hoặc khóa công khai không hợp lệ & 400 & Đạt \\
+        Mật khẩu đăng ký ngắn hơn giới hạn & 400 & Đạt \\
+        Đăng nhập đúng mật khẩu / sai mật khẩu & 200 / 401 & Đạt \\
+        Yêu cầu thiếu JWT hoặc JWT sai chữ ký & 401 & Đạt \\
+        JWT tại đúng thời điểm hết hạn & 401 & Đạt \\
+        Đăng xuất, sau đó dùng lại JWT của phiên cũ & 204, sau đó 401 & Đạt \\
+        Đọc hoặc xóa ghi chú của tài khoản khác & 403 & Đạt \\
+        Lấy khóa công khai của người nhận & 200, đúng khóa & Đạt \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsubsection{Đối chiếu với yêu cầu kiểm thử của đề bài}
+
+Ngày 23/12/2026, nhóm chạy CTest với bản dựng Debug của commit \texttt{ced861d}. Máy thử nghiệm chạy macOS 15.8.3 (ARM64) và cấu hình build tắt \texttt{BUILD\_TUI}. Kết quả là \textbf{6/6 bộ kiểm thử đạt}. Bảng~\ref{tab:lab02-requirements-coverage} ghép bốn nhóm yêu cầu kiểm thử với bằng chứng trực tiếp. Một bộ CTest có thể chứa nhiều ca thuộc các nhóm khác nhau.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Đối chiếu yêu cầu kiểm thử Lab 2 với các ca đã chạy}
+    \label{tab:lab02-requirements-coverage}
+    \begin{tabular}{@{}p{.21\linewidth}p{.73\linewidth}@{}}
+        \hline
+        \textbf{Nhóm yêu cầu} & \textbf{Bằng chứng kiểm thử} \\
+        \hline
+        Xác thực & Kiểm tra đăng ký, đăng nhập và các trường hợp từ chối trong bộ Server API. Kiểm thử tích hợp xác nhận mật khẩu đăng ký quá ngắn và mật khẩu đăng nhập sai bị từ chối. \\
+        Mã hóa và giải mã & Bộ mật mã kiểm tra phép mã hóa, giải mã và việc từ chối dữ liệu không hợp lệ. Kiểm thử tích hợp xác nhận tệp trên Server là gói mã hóa và tệp giải mã tại Client trùng với dữ liệu gốc. \\
+        Giới hạn truy cập & Bộ Server API xác nhận liên kết mất hiệu lực đúng mốc hết hạn. Hai yêu cầu đồng thời gửi đến liên kết còn một lượt cho đúng một phản hồi 200 và một phản hồi 410. \\
+        Mã hóa đầu cuối & Bộ mật mã kiểm tra tạo và dùng khóa phiên. Kiểm thử tích hợp xác nhận người nhận được chỉ định giải mã đúng tệp, đồng thời kiểm tra việc từ chối người dùng ngoài phạm vi chia sẻ. \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Kết quả CTest cục bộ tại commit \texttt{ced861d}}
+    \label{tab:lab02-ctest-results}
+    \begin{tabular}{@{}p{.47\linewidth}p{.29\linewidth}p{.18\linewidth}@{}}
+        \hline
+        \textbf{Bộ kiểm thử} & \textbf{Phạm vi chính} & \textbf{Kết quả} \\
+        \hline
+        \texttt{db\_schema\_and\_server\_stack} & Cơ sở dữ liệu và thư viện & Đạt \\
+        \texttt{crypto\_core\_tests} & Mật mã lõi & Đạt \\
+        \texttt{access\_control\_and\_sharing} & Phân quyền và chia sẻ & Đạt \\
+        \texttt{client\_module\_tests} & Thành phần Client & Đạt \\
+        \texttt{server\_api\_tests} & Xác thực và API & Đạt \\
+        \texttt{e2e\_integration\_tests} & Tích hợp Client--Server & Đạt \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsection{Tích hợp liên tục và kiểm tra mã nguồn}
+
+GitHub Actions được cấu hình chạy khi có thay đổi hoặc yêu cầu hợp nhất vào nhánh chính và nhánh phát triển. Nhật ký của từng lần chạy ghi kết quả của ba nhóm công việc sau.
+
+\begin{enumerate}
+    \item \textbf{Biên dịch và kiểm thử.} CMake dựng chương trình với AddressSanitizer và UndefinedBehaviorSanitizer. CTest chạy các bộ kiểm thử tự động, sau đó Cppcheck phân tích tĩnh mã C++.
+    \item \textbf{Kiểm tra quy ước bảo mật.} Semgrep phân tích mã C/C++ theo bộ quy tắc được cấu hình cho dự án.
+    \item \textbf{Kiểm tra bí mật và phụ thuộc.} Gitleaks quét lịch sử Git để tìm bí mật bị đưa vào kho mã. Trivy kiểm tra lỗ hổng phụ thuộc và cấu hình. Quy trình cũng kiểm tra CMake để phát hiện trường hợp tham chiếu thư viện bằng một nhánh động.
+\end{enumerate}
+
+\subsubsection{Kết quả trên GitHub Actions}
+
+Lần chạy \href{https://github.com/Lengoc06/Crypto-Lab-02/actions/runs/50845307263}{GitHub Actions số 50845307263} được kích hoạt ngày 21/12/2026 khi cập nhật nhánh \texttt{main} tại commit \texttt{ced861d}. GitHub báo lần chạy hoàn tất thành công. Bảng~\ref{tab:lab02-ci-results} ghi kết luận của từng tác vụ. Đây là lần chạy CI trên Ubuntu, với cấu hình build và kiểm tra của workflow. Bảng~\ref{tab:lab02-ctest-results} ghi riêng mốc chạy CTest cục bộ trên macOS.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Kết quả các tác vụ trong lần chạy GitHub Actions đã đối chiếu}
+    \label{tab:lab02-ci-results}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.39\linewidth}>{\raggedright\arraybackslash}p{.38\linewidth}p{.17\linewidth}@{}}
+        \hline
+        \textbf{Tác vụ} & \textbf{Bước đã chạy} & \textbf{Kết quả} \\
+        \hline
+        Build, CTest, Sanitizers \& Cppcheck & Biên dịch với ASan và UBSan, chạy CTest và Cppcheck. & Thành công \\
+        Crypto SAST (Semgrep) & Chạy phân tích tĩnh C/C++ theo cấu hình workflow. & Thành công \\
+        Secret Leak \& Library Security & Chạy Gitleaks, Trivy và kiểm tra ghim phiên bản phụ thuộc. & Thành công \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsection{Giới hạn của cấu hình thực nghiệm và hướng cải tiến}
+
+Phạm vi thực nghiệm là Server cục bộ và cơ sở dữ liệu SQLite cho một tiến trình máy chủ. Kết quả kiểm thử xác nhận các luồng nghiệp vụ và các điều kiện từ chối đã nêu trong báo cáo. Để triển khai qua mạng giữa nhiều máy, nhóm có thể bổ sung TLS cho kênh HTTP, quản lý bí mật triển khai tập trung và đo tải riêng cho quá trình xác thực. Khi đó, thời gian chờ và bộ nhớ theo số yêu cầu đăng nhập đồng thời là hai chỉ số cần thu thập để đánh giá cấu hình scrypt và chính sách tiếp nhận yêu cầu.
