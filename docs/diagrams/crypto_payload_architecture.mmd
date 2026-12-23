@@ -1,41 +1,43 @@
-flowchart TD
-    subgraph ClientSide["Vung tin cay phia Client (Zero-Knowledge Boundary)"]
-        Plain["Tep ghi chu goc (.txt, .pdf, .docx)"]
-        DEK["DEK 32B (SecureBytes - chi ton tai o Client)"]
-        Enc["AES-256-GCM + SHA-256 Single-Pass"]
-
-        subgraph BinaryFormat["Dinh dang tep .enc nhi phan phang"]
-            N12["12B Nonce (IV)"]
-            CT["N bytes Ciphertext"]
-            T16["16B Auth Tag"]
-            N12 --- CT --- T16
-        end
-
-        Meta["FileEncryptionMetadata (iv_b64, auth_tag_b64, ciphertext_sha256)"]
-        Frag["URL Fragment: #key=base64url(DEK) - KHONG gui len Server"]
-        Wrap["WrappedDekPackage (eph_pub, kdf_salt, wrapped_dek_iv/ct/tag)"]
+flowchart LR
+    subgraph ClientA["1. Vùng tin cậy Client A (Người gửi)"]
+        Plain["Tệp gốc (.txt, .pdf, .docx)<br/>Tối đa 10 MiB (MAX_NOTE_BYTES)"]
+        DEK["DEK 32B (SecureBytes)<br/>Giữ tại SessionManager / Vault"]
+        Enc["AES-256-GCM + SHA-256<br/>Single-Pass 64 KiB"]
+        EncFmt["Tệp .enc phẳng (≥ 28B):<br/>[12B Nonce] || [Ciphertext] || [16B Tag]<br/>Đóng gói JSON: encrypted_payload_b64"]
+        Meta["FileEncryptionMetadata:<br/>iv_b64, auth_tag_b64,<br/>ciphertext_sha256, size"]
+        Wrap["WrappedDekPackage (124B / 172B b64):<br/>eph_pub_A, kdf_salt,<br/>wrapped_dek (iv / ct / tag)"]
+        ShareLink["Liên kết chia sẻ tạm:<br/>/api/v1/shares/{raw_token}<br/>#key=base64url(DEK)"]
 
         Plain --> Enc
         DEK --> Enc
-        Enc --> BinaryFormat
+        Enc --> EncFmt
         Enc --> Meta
-        DEK --> Frag
         DEK --> Wrap
+        DEK --> ShareLink
     end
 
-    subgraph ServerSide["May chu Zero-Knowledge (SQLite3 + Luu tru UUID)"]
-        DiskEnc["Luu tru dia: storage_dir/<note_id>.enc (chong Path Traversal)"]
+    subgraph ServerSide["2. Máy chủ Zero-Knowledge (C++17 + SQLite3)"]
+        ApiDecode["note_routes & note_store:<br/>Giải mã Base64, unpack Nonce/Tag,<br/>tự tính lại SHA-256"]
+        DiskEnc["Lưu trữ đĩa nhị phân thuần:<br/>{data_dir}/notes/{note_id}.enc<br/>(UUIDv4 chống Path Traversal)"]
+        NotesTbl["Bảng notes (schema.sql):<br/>id, owner_id, original_filename (1..255),<br/>storage_path, file_size_bytes (≥ 0),<br/>ciphertext_sha256 (64 hex), iv_b64 (≥ 16),<br/>auth_tag_b64 (≥ 16), AES-256-GCM"]
+        ShareTbl["Bảng share_links (schema.sql):<br/>token_hash (64 hex SHA-256),<br/>share_type (url_public / url_auth / e2ee_direct),<br/>require_auth, recipient_user_id, expires_at,<br/>access_count ≤ max_access_count, revoked_at,<br/>5 cột E2EE (dh_* và wrapped_key_*)"]
 
-        subgraph NotesTbl["Bang notes (schema.sql)"]
-            NCols["id (UUIDv4), owner_id, original_filename, storage_path, file_size_bytes, ciphertext_sha256 (64 hex), iv_b64 (>=16), auth_tag_b64 (>=16), cipher_algorithm='AES-256-GCM'"]
-        end
-
-        subgraph ShareTbl["Bang share_links (schema.sql)"]
-            SCols["id, note_id, token_hash (SHA-256 raw_token), share_type, require_auth, recipient_user_id, max_access_count, access_count, expires_at, revoked_at, dh_sender_ephemeral_pub_b64, dh_kdf_salt_b64, wrapped_key_ciphertext_b64, wrapped_key_iv_b64, wrapped_key_tag_b64"]
-        end
+        ApiDecode --> DiskEnc
+        ApiDecode --> NotesTbl
     end
 
-    BinaryFormat -- "HTTPS/HTTP Base64 payload" --> DiskEnc
-    Meta -- "Metadata xac thuc & CHECK DB" --> NotesTbl
-    Wrap -- "E2EE share_type='e2ee_direct'" --> ShareTbl
-    Frag -. "Chi chia se ngoai bang (Out-of-Band), giai ma bang base64url_decode_secure()" .-> ClientSide
+    subgraph ClientB["3. Vùng tin cậy Client B (Người nhận)"]
+        UrlParse["Tách URL cục bộ:<br/>Chỉ gửi {raw_token} lên Server,<br/>giữ #key= tại Client"]
+        SecDek["Khôi phục DEK vào SecureBytes:<br/>base64url_decode_secure(#key=)<br/>hoặc unwrap_dek_e2ee()"]
+        Dec["decrypt_file (2 lượt VBW):<br/>Khôi phục tệp gốc 100%<br/>và gọi OPENSSL_cleanse()"]
+
+        UrlParse --> SecDek
+        SecDek --> Dec
+    end
+
+    EncFmt -->|"POST /api/v1/notes<br/>(Bearer JWT, Base64 JSON)"| ApiDecode
+    Meta -.->|"Đối chiếu metadata<br/>và CHECK DB"| NotesTbl
+    Wrap -->|"POST /api/v1/notes/{id}/share<br/>(e2ee_direct)"| ShareTbl
+    ShareLink -.->|"Truyền ngoài băng (Out-of-Band)<br/>KHÔNG gửi #key= lên Server"| UrlParse
+    UrlParse -->|"GET /api/v1/shares/{raw_token}"| ShareTbl
+    DiskEnc -->|"200 OK (encrypted_payload_b64<br/>+ gói E2EE nếu có)"| Dec
