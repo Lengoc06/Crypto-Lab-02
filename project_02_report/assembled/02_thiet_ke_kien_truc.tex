@@ -1,0 +1,378 @@
+% ==============================================================================
+% Mục 2: Thiết kế và Kiến trúc hệ thống (hợp nhất & cắt trùng lặp từ 4 thành viên)
+% ==============================================================================
+
+\section{Thiết kế và Kiến trúc Hệ thống}
+
+\subsection{Kiến trúc tổng thể và danh sách công cụ/thư viện}
+
+Hệ thống chia sẻ ghi chú bảo mật \textbf{Crypto-Lab-02} được xây dựng bằng \textbf{C++17} theo mô hình \textit{Zero-Knowledge Client--Server}, phân tách thành bốn phân hệ độc lập giao tiếp qua hợp đồng REST API \texttt{/api/v1}: \textbf{Client App} (CLI/TUI và kho khóa cục bộ), \textbf{Backend Server \& Auth} (HTTP API, xác thực, lưu trữ SQLite và tệp \texttt{.enc}), \textbf{Crypto Core} (mã hóa AES-256-GCM, E2EE X25519 + HKDF-SHA256, quản lý bộ nhớ an toàn) và \textbf{Access Control \& Sharing Engine} (phân quyền, liên kết tạm thời, chống tranh chấp đồng thời và dọn dẹp nền).
+
+Toàn bộ phụ thuộc bên thứ ba được cố định phiên bản tường minh trong \texttt{CMakeLists.txt} (không dùng nhánh động \texttt{main}/\texttt{master}/\texttt{HEAD}). Nhóm thống nhất dùng thuần \textbf{OpenSSL~3.x} hệ thống thay vì \texttt{libsodium} vì ba lý do: (1)~AES-256-GCM~\cite{nist_sp800_38d} khả chuyển đa nền tảng (tự chọn tăng tốc phần cứng AES-NI / ARMv8 hoặc phần mềm hằng thời gian); (2)~đồng bộ trực tiếp với \texttt{jwt-cpp} và \texttt{cpp-httplib} bật TLS; và (3)~hỗ trợ đầy đủ nhóm API bậc cao \texttt{EVP\_*} kết hợp kiểm tra tĩnh Semgrep. Đối với các thư viện còn lại, \textbf{SQLite3} vận hành an toàn qua 100\% \textit{Prepared Statements} kèm 5 cờ \texttt{PRAGMA} bắt buộc (\texttt{foreign\_keys}, \texttt{WAL}, \texttt{synchronous}, \texttt{busy\_timeout}, \texttt{secure\_delete}); \textbf{cpp-httplib} được bật OpenSSL TLS, giới hạn kích thước tải trọng (\texttt{set\_payload\_max\_length}) và chặn yêu cầu thiếu/sai \texttt{Host} cục bộ hoặc mang tiêu đề \texttt{Origin}; \textbf{jwt-cpp} bị khóa cứng thuật toán \texttt{HS256}~\cite{rfc7519} (chống \texttt{alg: none}) trên nền \textbf{nlohmann/json} (đã tắt \texttt{picojson}); còn \textbf{FTXUI} chỉ render giao diện thuần trong terminal (không gọi shell bên ngoài) và mọi bộ đệm chứa khóa/token/URL đều bị xóa sạch ngay khi kết thúc thao tác. Bảng~\ref{tab:tools-libs-unified} hợp nhất phiên bản công cụ và thư viện trên cả ba nền tảng nhóm đã biên dịch và kiểm chứng.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\caption{Bảng hợp nhất công cụ và thư viện trên 3 nền tảng kiểm chứng (CMake $\ge$ 3.16)}
+\label{tab:tools-libs-unified}
+\begin{tabularx}{\textwidth}{L{2.8cm} L{2.2cm} L{2.2cm} L{2.1cm} Y}
+\toprule
+\textbf{Công cụ / Thư viện} & \textbf{Ubuntu 24.04} & \textbf{Windows 11 (MSYS2)} & \textbf{macOS 15.8.3 (ARM64)} & \textbf{Vai trò chính} \\
+\midrule
+Ngôn ngữ C++ & C++17 & C++17 & C++17 & Chuẩn ngôn ngữ bắt buộc. \\
+Trình biên dịch & GCC \texttt{13.3.0} & MinGW \texttt{g++ 15.1.0} & Apple Clang \texttt{17.0.0} & Biên dịch kèm cờ cảnh báo bảo mật. \\
+CMake / CTest & \texttt{3.28.3} & \texttt{3.29.2} & \texttt{4.2.3} (Ninja \texttt{1.13.2}) & Cấu hình build và chạy kiểm thử tự động. \\
+OpenSSL (\texttt{3.x}) & \texttt{3.0.13} & \texttt{3.5.1} & \texttt{3.6.3} & AES-256-GCM, X25519, HKDF, \texttt{scrypt}, CSPRNG, TLS. \\
+SQLite3 & \texttt{3.45.1} & \texttt{3.50.3} & \texttt{3.43.2} (SDK) & CSDL nhúng, Prepared Statements, WAL. \\
+\texttt{cpp-httplib} & \multicolumn{3}{>{\raggedright\arraybackslash}p{6.5cm}}{\texttt{v0.69.0} (ghim \texttt{GIT\_TAG}, bật OpenSSL)} & HTTP Server và HTTP Client (\texttt{FetchContent}). \\
+\texttt{nlohmann/json} & \multicolumn{3}{>{\raggedright\arraybackslash}p{6.5cm}}{\texttt{v3.12.0} (ghim URL release)} & Đọc/ghi JSON REST và traits cho \texttt{jwt-cpp}. \\
+\texttt{jwt-cpp} & \multicolumn{3}{>{\raggedright\arraybackslash}p{6.5cm}}{\texttt{v0.7.2} (ghim \texttt{GIT\_TAG}, tắt picojson)} & Cấp và xác minh JWT \texttt{HS256}. \\
+\texttt{FTXUI} & \multicolumn{2}{>{\raggedright\arraybackslash}p{4.4cm}}{\texttt{v5.0.0} (\texttt{BUILD\_TUI=ON})} & Tắt \texttt{BUILD\_TUI}\textsuperscript{*} & Giao diện terminal tương tác \texttt{crypto\_tui}. \\
+CI bảo mật & \multicolumn{3}{>{\raggedright\arraybackslash}p{6.5cm}}{\texttt{actions/checkout@v7}, Gitleaks \texttt{v8.30.1}, Trivy \texttt{v0.36.0}, \texttt{semgrep/semgrep}} & 3 tác vụ CI song song trên Ubuntu. \\
+\bottomrule
+\end{tabularx}
+\vspace{2pt}
+{\raggedright\scriptsize\textsuperscript{*}Trên macOS 15.8.3 ARM64, cấu hình kiểm thử tắt TUI do định danh \texttt{bold} của FTXUI trùng tên với macro trong macOS SDK ở bản build mặc định.\par}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\caption{Tổng hợp thông số mật mã và bảo mật của toàn hệ thống}
+\label{tab:crypto-params}
+\begin{tabularx}{\textwidth}{L{2.8cm} L{3.4cm} L{3.0cm} Y}
+\toprule
+\textbf{Thành phần} & \textbf{Thuật toán / Cơ chế} & \textbf{Kích thước / Tham số} & \textbf{Vai trò trong mã nguồn} \\
+\midrule
+Mã hóa tệp ghi chú & AES-256-GCM (AEAD) & DEK $32\text{B}$, Nonce $12\text{B}$, Tag $16\text{B}$ & Mã hóa luồng $64\text{ KiB}$ tệp gốc tới $10\text{ MiB}$, xác thực toàn vẹn trước khi ghi đĩa. \\
+Xác thực mật khẩu (Server Auth) & HMAC-SHA256 (\texttt{EVP\_Q\_mac}) + \texttt{EVP\_PBE\_scrypt} & Pepper $\ge 32\text{B}$ (env), salt $16\text{B}$, $N=2^{17}, r=8, p=1$ & Trộn pepper trước khi băm chậm (\texttt{auth\_service.cpp}), dùng \texttt{dummy\_salt} \& \texttt{kdf\_mutex}. \\
+Kho khóa cục bộ (POSIX Vault) & \texttt{EVP\_PBE\_scrypt} trực tiếp + AES-256-GCM & Salt $16\text{B}$, $N=2^{17}, r=8, p=1$, AAD $24\text{B}$ & Dẫn xuất khóa chủ bảo vệ khóa X25519 và DEK trong \texttt{vault.cpp} (tối đa $1\text{ MiB}$). \\
+Phiên đăng nhập & JWT \texttt{HS256} + \texttt{jti\_hash} & Secret $\ge 32\text{B}$, \texttt{jti} $256\text{-bit}$, SHA-256 $64$ hex & Chống \texttt{alg: none}, kiểm tra \texttt{iss}/\texttt{sub}/\texttt{iat}/\texttt{exp}/\texttt{jti}, thu hồi tức thì qua \texttt{user\_sessions}. \\
+Trao đổi khóa E2EE & ECDH X25519 + HKDF-SHA256 & Khóa $32\text{B}$, salt $32\text{B}$, khóa phiên $32\text{B}$ & Chống điểm bậc thấp RFC~7748 cả hai đầu; bọc DEK $124\text{B}$ ($172\text{B}$ Base64). \\
+Mã chia sẻ \& Băm & \texttt{RAND\_bytes} + SHA-256 & Token $32\text{B}$, \texttt{token\_hash} $64$ hex & Không lưu token gốc trong DB; băm toàn vẹn \texttt{.enc} và đối chiếu trên Server. \\
+An toàn bộ nhớ & \texttt{OPENSSL\_cleanse}, \texttt{CRYPTO\_memcmp} & Tùy bộ đệm (\texttt{SecureBytes}) & Hủy khóa chống \textit{Dead-Store Elimination} và so sánh hằng thời gian. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Phân hệ Client App (CLI / TUI)}
+
+Phân hệ Client (\texttt{crypto\_lab02::client}) được tách lớp rõ ràng thành lớp cấu hình, quản lý phiên trong RAM, lớp giao tiếp HTTP API và hai lớp giao diện người dùng (CLI/TUI), dùng chung thư viện \texttt{crypto\_core} trên cả Linux, macOS và Windows. Bảng~\ref{tab:client-arch} tổng hợp vai trò và cơ chế bảo vệ dữ liệu nhạy cảm của từng thành phần.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.14}
+\caption{Kiến trúc và cơ chế bảo vệ của các thành phần trong tầng Client}
+\label{tab:client-arch}
+\begin{tabularx}{\textwidth}{L{3.0cm} L{3.8cm} Y}
+\toprule
+\textbf{Thành phần} & \textbf{Tệp tiêu đề} & \textbf{Vai trò chính và cơ chế bảo vệ} \\
+\midrule
+\texttt{ClientConfig} & \texttt{ClientConfig.hpp} & Lưu cấu hình địa chỉ máy chủ (\texttt{server\_host}, mặc định \texttt{127.0.0.1}), cổng (\texttt{server\_port}, mặc định \texttt{8080}) và cờ chế độ chạy độc lập (\texttt{mock\_mode}). \\
+\texttt{SessionManager} & \texttt{SessionManager.hpp} & Quản lý phiên hoạt động \textbf{chỉ trong RAM}, không ghi khóa hay token xuống đĩa hoặc luồng xuất chuẩn. Lưu tên đăng nhập, chuỗi JWT, khóa công khai X25519, khóa bí mật X25519 và bản đồ DEK theo từng \texttt{note\_id} bằng kiểu \texttt{SecureBytes}; cấm sao chép và tự động xóa trắng bộ nhớ khi gọi \texttt{clear()} hoặc khi hủy đối tượng. \\
+\texttt{ApiClient} & \texttt{ApiClient.hpp} & Bao đóng toàn bộ lời gọi REST API (\texttt{/api/v1/*}) qua \texttt{cpp-httplib}, đính kèm tiêu đề xác thực \texttt{Bearer JWT} và chuẩn hóa phản hồi JSON thành \texttt{ApiResult}. Đồng thời tích hợp bộ lưu trữ giả lập nội bộ (\texttt{--mock}) để kiểm thử và chạy thử toàn bộ luồng mà không cần khởi chạy máy chủ. \\
+\texttt{CliApp} & \texttt{CliApp.hpp} & Giao diện dòng lệnh đa nền tảng (\texttt{crypto\_client}) với menu chưa/đã đăng nhập, hàm đọc mật khẩu ẩn ký tự (\texttt{read\_password\_masked}) và hàm \texttt{parse\_share\_url} tách riêng token đường dẫn với khóa giải mã sau dấu \texttt{\#}. \\
+\texttt{TuiApp} & \texttt{TuiApp.hpp} & Giao diện đầu cuối tương tác (\texttt{crypto\_tui}) xây dựng trên \textbf{FTXUI v5.0.0}, gồm màn hình chưa đăng nhập, bảng điều khiển 3 tab (\textit{My Notes}, \textit{Upload Note}, \textit{Open Share Link}), hộp kết quả chia sẻ và cơ chế tự xóa bộ đệm nhạy cảm khi đăng xuất hoặc thoát. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Khi tạo liên kết chia sẻ tạm thời không dùng E2EE, Client mã hóa khóa DEK sang chuỗi Base64URL không đệm và ghép vào phần phân mảnh \texttt{\#key=<base64url>}. Khi mở liên kết ở cả \texttt{CliApp} lẫn \texttt{TuiApp}, hàm \texttt{parse\_share\_url} tách riêng \texttt{token} (dùng để gửi yêu cầu HTTP lấy bản mã từ máy chủ) và \texttt{key\_b64url} (giải mã trực tiếp vào \texttt{SecureBytes} tại Client). Theo chuẩn HTTP, phần sau dấu \texttt{\#} không bao giờ được truyền tới máy chủ. Ở tầng nhập liệu, \texttt{CliApp} ẩn ký tự mật khẩu, còn \texttt{TuiApp} thay thế toàn bộ ký tự mật khẩu bằng dấu \texttt{*}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\textwidth]{figures/tui_cropped/tui_login.png}
+\caption{Màn hình đăng nhập \texttt{crypto\_tui} khi kết nối trực tiếp máy chủ \texttt{crypto\_app} (\texttt{127.0.0.1:8080})}
+\label{fig:tui-live-login}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\textwidth]{figures/tui_cropped/tui_notes_upload.png}
+\caption{Bảng điều khiển \textit{My Notes} sau khi tải lên và mã hóa tệp \texttt{input.txt} (\texttt{DEK ready})}
+\label{fig:tui-live-notes}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\textwidth]{figures/tui_cropped/tui_share_result.png}
+\caption{Hộp kết quả chia sẻ liên kết công khai tạm thời với khóa giải mã cục bộ \texttt{\#key=}}
+\label{fig:tui-live-share-public}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.94\textwidth]{figures/tui_cropped/tui_share_result2.png}
+\caption{Hộp kết quả chia sẻ E2EE cho \texttt{Bob} và trạng thái sao chép URL qua OSC~52}
+\label{fig:tui-live-share-e2ee}
+\end{figure}
+
+% ------------------------------------------------------------------------------
+\subsection{Phân hệ Server, lưu trữ dữ liệu và đồng bộ tệp}
+\label{sec:lab02-server-architecture}
+
+Trong cấu hình thực nghiệm, Server (\texttt{crypto\_app}) lắng nghe tại địa chỉ loopback \texttt{127.0.0.1}, cổng mặc định \texttt{8080}, trao đổi với Client qua HTTP/JSON. Hình~\ref{fig:lab02-server-components} mô tả cách tổ chức các thành phần phía máy chủ. Trước khi định tuyến, Server kiểm tra yêu cầu có đúng một tiêu đề \texttt{Host} localhost/loopback hợp lệ, từ chối yêu cầu có tiêu đề \texttt{Origin} (chống DNS rebinding/CSRF) và đặt chỉ thị \texttt{Cache-Control: no-store} cho phản hồi.
+
+\begin{figure}[H]
+    \centering
+    \setlength{\unitlength}{0.85mm}
+    \small
+    \begin{picture}(150,76)
+        \put(43,65){\framebox(64,11){\textbf{Client}}}
+        \put(75,65){\vector(0,-1){7}}
+        \put(79,61){\makebox(0,0)[l]{HTTP / JSON}}
+        \put(43,47){\framebox(64,11){\textbf{Bộ định tuyến REST API}}}
+        \put(75,47){\line(0,-1){4}}
+        \put(24,43){\line(1,0){102}}
+        \put(24,43){\vector(0,-1){7}}
+        \put(75,43){\vector(0,-1){7}}
+        \put(126,43){\vector(0,-1){7}}
+        \put(1,23){\framebox(46,13){\shortstack{\textbf{Xác thực}\\Tài khoản và phiên}}}
+        \put(52,23){\framebox(46,13){\shortstack{\textbf{Ghi chú}\\Quản lý tệp mã hóa}}}
+        \put(103,23){\framebox(46,13){\shortstack{\textbf{Chia sẻ}\\Kiểm soát truy cập}}}
+        \put(24,23){\vector(0,-1){9}}
+        \put(75,23){\vector(0,-1){9}}
+        \put(126,23){\vector(0,-1){9}}
+        \put(1,0){\framebox(148,14){\shortstack{\textbf{Tầng lưu trữ}\\SQLite lưu bản ghi, thư mục dữ liệu lưu tệp mã hóa}}}
+    \end{picture}
+    \caption{Kiến trúc Client--Server và các thành phần phía máy chủ}
+    \label{fig:lab02-server-components}
+\end{figure}
+
+Bảng~\ref{tab:lab02-server-endpoints} liệt kê các nhóm API dùng chung tiền tố \texttt{/api/v1}. Server kiểm tra loại nội dung và kiểu JSON trước khi dùng dữ liệu đầu vào (\texttt{400} cho dữ liệu sai, \texttt{415} cho loại nội dung không hỗ trợ), phân biệt \texttt{403} (thiếu quyền) với \texttt{404} (không tồn tại) và trả mã \texttt{500} tổng quát cho lỗi nội bộ.
+
+\begin{table}[H]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.15}
+    \caption{Các nhóm API và điều kiện truy cập phía máy chủ}
+    \label{tab:lab02-server-endpoints}
+    \begin{tabularx}{\textwidth}{L{4.8cm} L{3.6cm} Y}
+        \toprule
+        \textbf{Đường dẫn và phương thức} & \textbf{Điều kiện} & \textbf{Kết quả khi thành công} \\
+        \midrule
+        \texttt{POST /auth/register} & Dữ liệu đăng ký hợp lệ. & 201, tạo tài khoản và lưu khóa công khai. \\
+        \texttt{POST /auth/login} & Thông tin đăng nhập hợp lệ. & 200, trả JWT và thời hạn. \\
+        \texttt{POST /auth/logout} & Phiên còn hiệu lực. & 204, đánh dấu phiên đã thu hồi. \\
+        \texttt{GET /users/\{name\}/\allowbreak public-key} & Phiên còn hiệu lực. & 200, trả khóa công khai của tài khoản đích. \\
+        \texttt{POST /notes}, \texttt{GET /notes} & Phiên còn hiệu lực. & 201, tạo ghi chú hoặc 200, trả danh sách của tài khoản. \\
+        \texttt{GET /notes/\{id\}}, \texttt{DELETE /notes/\{id\}} & Phiên của chủ ghi chú. & 200, trả gói mã hóa hoặc 204, xóa ghi chú. \\
+        \texttt{POST /notes/\{id\}/share} & Phiên của chủ ghi chú. & 201, trả thông tin của liên kết mới. \\
+        \texttt{GET /shares/\{token\}}, \texttt{DELETE /shares/\{token\}} & Theo chính sách liên kết khi mở. Chủ liên kết thu hồi. & 200, trả gói mã hóa hoặc 204, thu hồi liên kết. \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\textbf{Cấu trúc cơ sở dữ liệu SQLite và lược đồ thực thể liên kết:}
+Tệp lược đồ \texttt{project\_02\_source/sql/schema.sql} định nghĩa tổng cộng \textbf{6 bảng}: gồm \textbf{4 bảng cốt lõi} đang hoạt động trực tiếp trong luồng chính (\texttt{users}, \texttt{user\_sessions}, \texttt{notes}, \texttt{share\_links}) và \textbf{2 bảng mở rộng} được thiết kế sẵn làm nền cho các tính năng tương lai nhưng chưa mở HTTP route hay ghi nhật ký trực tiếp khi chạy (\texttt{dh\_sessions} cho trao đổi khóa tương tác hai chiều và \texttt{audit\_logs} cho nhật ký kiểm toán bảo mật). Hình~\ref{fig:lab02-server-erd} minh họa quan hệ rút gọn giữa 4 bảng cốt lõi này.
+
+\begin{figure}[H]
+    \centering
+    \setlength{\unitlength}{0.88mm}
+    \small
+    \begin{picture}(156,74)
+        \put(1,55){\framebox(59,18){\shortstack{\textbf{\texttt{users}}\\Tài khoản}}}
+        \put(96,55){\framebox(59,18){\shortstack{\textbf{\texttt{user\_sessions}}\\Phiên đăng nhập}}}
+        \put(1,1){\framebox(59,18){\shortstack{\textbf{\texttt{notes}}\\Ghi chú}}}
+        \put(96,1){\framebox(59,18){\shortstack{\textbf{\texttt{share\_links}}\\Liên kết chia sẻ}}}
+        \put(60,66){\vector(1,0){36}}
+        \put(78,69){\makebox(0,0)[b]{\footnotesize \texttt{user\_id}}}
+        \put(30,55){\vector(0,-1){36}}
+        \put(33,37){\makebox(0,0)[l]{\footnotesize \texttt{owner\_id}}}
+        \put(60,10){\vector(1,0){36}}
+        \put(78,13){\makebox(0,0)[b]{\footnotesize \texttt{note\_id}}}
+        \put(60,58){\line(1,0){17}}
+        \put(77,58){\line(0,-1){27}}
+        \put(77,31){\line(1,0){49}}
+        \put(126,31){\vector(0,-1){12}}
+        \put(117,35){\makebox(0,0)[b]{\footnotesize \shortstack{\texttt{created\_by}\\\texttt{recipient\_user\_id}}}}
+    \end{picture}
+    \caption{Sơ đồ thực thể liên kết rút gọn của 4 bảng cốt lõi trong luồng chính (trên tổng số 6 bảng của \texttt{schema.sql})}
+    \label{fig:lab02-server-erd}
+\end{figure}
+
+Mỗi bảng có khóa chính \texttt{id} (UUIDv4). Ràng buộc duy nhất áp dụng cho tên tài khoản (không phân biệt hoa thường), \texttt{storage\_path}, \texttt{jti\_hash} và \texttt{token\_hash}. Khi xóa ghi chú, ràng buộc khóa ngoại \texttt{ON DELETE CASCADE} tự động xóa các liên kết liên quan. Thư mục dữ liệu chứa tệp \texttt{lab02.sqlite3} và thư mục con \texttt{notes/} lưu tệp \texttt{.enc} đặt tên theo mã định danh do Server sinh (không ghép tên tệp gốc, chống \textit{Path Traversal}). Server giữ khóa thư mục dữ liệu khi chạy để ngăn hai tiến trình cùng mở một kho lưu trữ.
+
+\textbf{Đồng bộ giữa SQLite và hệ thống tệp (\texttt{.part} / \texttt{.deleting}):}
+\begin{enumerate}[leftmargin=1.6em, itemsep=0.2em]
+    \item \textbf{Tạo ghi chú:} Kiểm tra phiên, tên hiển thị và giới hạn gói (tệp gốc 10~MiB cộng nonce và thẻ xác thực); sinh UUID, tính SHA-256, ghi ra tệp tạm \texttt{.part}, thêm bản ghi vào SQLite rồi đổi tên sang \texttt{.enc}. Nếu gặp lỗi khi đang chạy, thử hoàn tác bản ghi và dọn tệp tạm.
+    \item \textbf{Đọc ghi chú:} Sau khi phân quyền, đọc đủ số byte đã lưu và đối chiếu bản băm SHA-256 với siêu dữ liệu trước khi trả gói.
+    \item \textbf{Xóa ghi chú:} Đổi tên tệp sang \texttt{.deleting} rồi xóa bản ghi trong SQLite; nếu lỗi DB thì khôi phục tên gốc, thành công thì dọn tệp chờ xóa. Khi khởi động lại, Server tự rà soát các tệp \texttt{.part} và \texttt{.deleting} để phục hồi hoặc dọn sạch trạng thái trung gian.
+\end{enumerate}
+
+% ------------------------------------------------------------------------------
+\subsection{Xác thực người dùng (\texttt{scrypt}), JWT HS256 và thu hồi phiên}
+\label{sec:lab02-server-auth}
+
+Khi đăng ký, Client gửi tên tài khoản (3--64 ký tự ASCII chữ, số, gạch dưới hoặc gạch nối), mật khẩu (12--1024 byte) và khóa công khai X25519 hợp lệ. Mật khẩu được bảo vệ theo ba bước: (1)~sinh \texttt{salt} ngẫu nhiên 16~byte riêng từng tài khoản; (2)~trộn \texttt{APP\_PASSWORD\_PEPPER} ($\ge 32$~byte từ biến môi trường) qua \textbf{HMAC-SHA256}; và (3)~dẫn xuất bằng \textbf{\texttt{scrypt}} ($N=2^{17}$, $r=8$, $p=1$) của OpenSSL~\cite{rfc7914,owasp_scrypt}. Hai biến bí mật \texttt{APP\_PASSWORD\_PEPPER} và \texttt{APP\_JWT\_SECRET} phải khác nhau và dài tối thiểu 32~byte.
+
+Khi đăng nhập thành công (đối chiếu bằng phép so sánh thời gian hằng), Server cấp \textbf{JWT ký HS256} thời hạn 3600~giây chứa các trường \texttt{iss}, \texttt{sub}, \texttt{jti}, \texttt{iat} và \texttt{exp}, đồng thời chỉ lưu bản băm \textbf{SHA-256(\texttt{jti})} trong bảng \texttt{user\_sessions}. Hình~\ref{fig:lab02-auth-sequence} minh họa trình tự đăng nhập và truy cập API được bảo vệ.
+
+\begin{figure}[H]
+    \centering
+    \setlength{\unitlength}{0.85mm}
+    \footnotesize
+    \begin{picture}(150,102)(0,-10)
+        \put(1,80){\framebox(32,11){\textbf{Client}}}
+        \put(56,80){\framebox(38,11){\textbf{Server}}}
+        \put(117,80){\framebox(32,11){\textbf{SQLite}}}
+        \put(17,80){\line(0,-1){88}}
+        \put(75,80){\line(0,-1){88}}
+        \put(133,80){\line(0,-1){88}}
+        \put(46,77){\makebox(0,0)[b]{Đăng nhập}}
+        \put(17,75){\vector(1,0){58}}
+        \put(104,67){\makebox(0,0)[b]{Tra cứu tài khoản}}
+        \put(75,65){\vector(1,0){58}}
+        \put(104,57){\makebox(0,0)[b]{Giá trị kiểm tra và salt}}
+        \put(133,55){\vector(-1,0){58}}
+        \put(104,47){\makebox(0,0)[b]{Lưu phiên hợp lệ}}
+        \put(75,45){\vector(1,0){58}}
+        \put(46,37){\makebox(0,0)[b]{Trả JWT và thời hạn}}
+        \put(75,35){\vector(-1,0){58}}
+        \put(46,27){\makebox(0,0)[b]{Yêu cầu kèm JWT}}
+        \put(17,25){\vector(1,0){58}}
+        \put(104,17){\makebox(0,0)[b]{Kiểm tra trạng thái phiên}}
+        \put(75,15){\vector(1,0){58}}
+        \put(104,7){\makebox(0,0)[b]{Trả trạng thái phiên}}
+        \put(133,5){\vector(-1,0){58}}
+        \put(46,-3){\makebox(0,0)[b]{Trả kết quả xử lý}}
+        \put(75,-5){\vector(-1,0){58}}
+    \end{picture}
+    \caption{Trình tự đăng nhập và sử dụng phiên tại API được bảo vệ}
+    \label{fig:lab02-auth-sequence}
+\end{figure}
+
+Tại mỗi yêu cầu cần đăng nhập, Server kiểm tra hai lớp: (1)~chữ ký HS256, bên phát hành và hạn sử dụng của JWT; và (2)~tra bản ghi phiên theo \texttt{jti\_hash} đảm bảo khớp tài khoản, khớp hạn và chưa bị thu hồi. Khi đăng xuất, Server ghi dấu thời gian thu hồi vào bản ghi tương ứng khiến JWT cũ lập tức mất hiệu lực (\texttt{401 Unauthorized}) ngay cả khi chưa tới hạn 3600~giây. Bảng~\ref{tab:lab02-auth-states} tóm tắt kết quả xử lý theo trạng thái phiên.
+
+\begin{table}[H]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.15}
+    \caption{Kết quả xử lý yêu cầu theo trạng thái phiên và quyền sở hữu}
+    \label{tab:lab02-auth-states}
+    \begin{tabularx}{\textwidth}{L{6.0cm} Y}
+        \toprule
+        \textbf{Trạng thái} & \textbf{Kết quả với API ghi chú cần đăng nhập} \\
+        \midrule
+        Thiếu token, token không hợp lệ hoặc sai chữ ký & \texttt{401} tại bước xác thực. \\
+        Token đã tới hạn hoặc phiên đã thu hồi & \texttt{401} tại bước xác thực. \\
+        Phiên còn hiệu lực, khác chủ ghi chú & \texttt{403} khi đọc hoặc xóa ghi chú cá nhân đã tồn tại. \\
+        Phiên còn hiệu lực, đúng chủ, ghi chú tồn tại & Xử lý thao tác yêu cầu (ví dụ trả bản mã khi tải xuống). \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------------------
+\subsection{Kiến trúc mật mã (Crypto Core)}
+
+Phân hệ \textbf{Crypto Core} (\texttt{crypto\_lab02::crypto}) chịu trách nhiệm toàn bộ các nguyên thủy mật mã phía Client và tiện ích bảo mật dùng chung trên nhóm API bậc cao \texttt{EVP\_*} của OpenSSL~3.x, xoay quanh ba trụ cột mật mã lõi:
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.28em]
+    \item \textbf{Mã hóa tệp phía Client (AES-256-GCM) và định dạng \texttt{.enc}:} Mọi tệp ghi chú (hỗ trợ tệp văn bản, nhị phân, tệp rỗng $0\text{ byte}$, giới hạn tệp gốc \texttt{MAX\_NOTE\_BYTES} $= 10\text{ MiB} = 10{,}485{,}760\text{ bytes}$) được mã hóa cục bộ với khóa DEK $256\text{-bit}$ sinh riêng từng ghi chú, Nonce $96\text{-bit}$ sinh mới cho mỗi lần mã hóa từ \texttt{RAND\_bytes} và Auth Tag $128\text{-bit}$. Tệp \texttt{.enc} dùng định dạng nhị phân phẳng \texttt{[12B Nonce] || [N bytes Ciphertext] || [16B Auth Tag]} (tối thiểu $28\text{ bytes}$, tối đa $10{,}485{,}788\text{ bytes}$). Trên \texttt{crypto\_cli} (POSIX tùy chọn), khóa được lưu bền vững trong tệp kho khóa cục bộ \texttt{vault.cpp} (tối đa $1\text{ MiB}$) mã hóa AES-256-GCM kèm AAD $24\text{B}$ (tiêu đề $8\text{B}$ + salt $16\text{B}$).
+    \item \textbf{Mã hóa đầu-cuối E2EE (ECDH X25519 + HKDF-SHA256):} Thay thế DH cổ điển bằng đường cong elliptic \textbf{X25519} (RFC~7748~\cite{rfc7748}, khóa $32\text{B}$, độ an toàn $\approx 128\text{-bit}$) kết hợp \textbf{HKDF-SHA256} (RFC~5869~\cite{rfc5869}, salt $32\text{B}$, ngữ cảnh \texttt{crypto-lab-02-e2ee}, khóa phiên $32\text{B}$). Kiến trúc hỗ trợ hai nhánh:
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.18em]
+        \item \textit{Nhánh A (Triển khai Live -- Envelope Encryption Ephemeral--Static qua \texttt{share\_links}):} Người gửi tải khóa công khai X25519 dài hạn của người nhận (yêu cầu \texttt{Bearer JWT}), sinh cặp khóa tạm mới $(eph\_sk_A, eph\_pk_A)$ và salt $32\text{B}$, dẫn xuất khóa phiên bọc DEK bằng AES-256-GCM rồi hủy sạch mọi khóa trung gian bằng \texttt{OPENSSL\_cleanse}, đạt \textit{Forward Secrecy} phía người gửi mà không nhân bản tệp \texttt{.enc}.
+        \item \textit{Nhánh B (Tầng thư viện \texttt{CryptoCore} \& lược đồ dự phòng \texttt{dh\_sessions}):} Hỗ trợ trao đổi khóa tạm hai chiều Ephemeral--Ephemeral X25519 mã hóa trực tiếp tệp nhị phân, đã kiểm chứng ở Unit Test trong \texttt{test\_crypto\_core.cpp}; bảng \texttt{dh\_sessions} đã sẵn sàng trong \texttt{schema.sql} nhưng chưa mở HTTP route trên máy chủ.
+    \end{itemize}
+    \item \textbf{An toàn bộ nhớ và so sánh hằng thời gian:} Các bộ đệm chứa khóa, mật khẩu và DEK sử dụng lớp RAII \texttt{SecureBytes} (tự gọi \texttt{OPENSSL\_cleanse} khi giải phóng/thu nhỏ) và mọi phép đối chiếu bí mật đều dùng \texttt{CRYPTO\_memcmp}.
+\end{enumerate}
+
+% ------------------------------------------------------------------------------
+\subsection{Phân hệ Kiểm soát Truy cập và Chia sẻ (Access Control \& Sharing Engine)}
+
+Phân hệ \textbf{Access Control \& Sharing Engine} (\texttt{crypto\_lab02::access}) đảm nhiệm toàn bộ vòng đời chia sẻ ghi chú: tạo liên kết tạm thời có thời hạn và giới hạn lượt xem, xác thực quyền truy cập theo đúng thứ tự 5 bước bắt buộc, thu hồi liên kết trước hạn và tự động dọn dẹp dữ liệu hết hạn. Bảng~\ref{tab:ac-architecture} trình bày kiến trúc phân lớp của phân hệ.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Phân lớp kiến trúc phân hệ Kiểm soát Truy cập và Chia sẻ.}
+\label{tab:ac-architecture}
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{L{2.7cm} L{4.6cm} Y}
+\toprule
+\textbf{Thành phần} & \textbf{Tệp mã nguồn chính} & \textbf{Vai trò và trách nhiệm} \\
+\midrule
+Kiểu dữ liệu \& hằng số & \texttt{access\_types.hpp} & Định nghĩa ba chế độ chia sẻ (\texttt{url\_public}, \texttt{url\_auth}, \texttt{e2ee\_direct}), mã HTTP (\texttt{200/201/204/400/401/403/404/410}), \texttt{ActorContext}, \texttt{E2eeMetadata}, \texttt{ShareRecord} và \texttt{CleanupStats}. \\
+Tiện ích token \& mật mã & \texttt{token\_utils.hpp}, \texttt{token\_utils\_common.cpp}, \texttt{token\_utils.cpp} & Sinh token 256-bit bằng \texttt{RAND\_bytes}, mã hóa Base64URL không padding, sinh \texttt{UUIDv4}, băm SHA-256, so sánh hằng thời gian (\texttt{CRYPTO\_memcmp}) và xóa sạch bộ nhớ (\texttt{OPENSSL\_cleanse}). \\
+Chính sách phân quyền & \texttt{access\_policy.hpp}, \texttt{access\_policy.cpp} & Kiểm tra quyền sở hữu ghi chú và liên kết (chống IDOR), hợp lệ hóa tham số tạo liên kết và thực thi tuần tự 5 bước xác thực trước khi trừ lượt truy cập. \\
+Giao diện lưu trữ & \texttt{share\_store.hpp} & Định nghĩa giao diện trừu tượng \texttt{IShareStore} tách biệt nghiệp vụ khỏi công nghệ cơ sở dữ liệu. \\
+Lưu trữ SQLite3 & \texttt{sqlite\_share\_store.hpp}, \texttt{sqlite\_share\_store.cpp} & Thao tác trên bảng \texttt{share\_links} bằng 100\% \textit{Prepared Statements}, bọc tài nguyên theo RAII và cập nhật nguyên tử chống xung đột đồng thời. \\
+Lưu trữ In-Memory & \texttt{in\_memory\_share\_store.hpp}, \texttt{in\_memory\_share\_store.cpp} & An toàn đa luồng bằng \texttt{std::mutex}, phục vụ kiểm thử đơn vị độc lập không phụ thuộc ổ đĩa. \\
+Điều phối nghiệp vụ & \texttt{access\_manager.hpp}, \texttt{access\_manager.cpp} & Lớp \texttt{AccessManager} điều phối tạo liên kết, xác thực truy cập, thu hồi theo mã hoặc token, liệt kê và dọn dẹp. \\
+Luồng nền dọn dẹp & \texttt{share\_cleanup\_scheduler.hpp}, \texttt{share\_cleanup\_scheduler.cpp} & Vận hành \texttt{ShareCleanupScheduler} định kỳ 60 giây xóa bản ghi hết hạn/đủ lượt/đã hủy và dừng an toàn qua \texttt{std::condition\_variable}. \\
+Bộ kiểm thử & \texttt{test\_access\_control.cpp} & Kiểm thử đơn vị, kiểm thử âm, tích hợp SQLite3 \texttt{:memory:}, tranh chấp 16 luồng và luồng dọn dẹp. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Ma trận phân quyền, bảo vệ token và ba chế độ chia sẻ}
+
+Bảng~\ref{tab:rbac-matrix} tổng hợp ma trận phân quyền đối với bốn nhóm chủ thể. Toàn bộ định danh đều dùng \textbf{UUIDv4} 128-bit thay vì số nguyên tự tăng và mọi thao tác quản trị đều đối chiếu trực tiếp giữa \texttt{actor.user\_id} và chủ sở hữu ghi chú/liên kết nhằm chống tấn công \textbf{IDOR}.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Ma trận phân quyền (RBAC / Ownership) đối với ghi chú và liên kết chia sẻ.}
+\label{tab:rbac-matrix}
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{L{2.8cm} C{2.3cm} C{2.3cm} C{2.4cm} Y}
+\toprule
+\textbf{Chủ thể} & \textbf{Share của mình} & \textbf{Share người khác} & \textbf{Truy cập \texttt{url\_public}} & \textbf{Truy cập \texttt{url\_auth} / \texttt{e2ee\_direct}} \\
+\midrule
+Chưa đăng nhập & \texttt{401} & \texttt{401} & Hợp lệ nếu qua 5 bước & \texttt{401 Unauthorized} \\
+Chủ sở hữu & \texttt{200/201/204} & --- & Hợp lệ nếu qua 5 bước & Hợp lệ nếu đúng người nhận \\
+Người nhận hợp lệ & --- & \texttt{403} & Hợp lệ nếu qua 5 bước & \texttt{200 OK} khi qua đủ 5 bước \\
+Người dùng khác & --- & \texttt{403} & Hợp lệ nếu qua 5 bước & \texttt{403 Forbidden} (sai người nhận) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Mỗi liên kết được cấp một chuỗi \texttt{raw\_token} dài 32~byte (256~bit entropy, mã hóa Base64URL không đệm 43~ký tự) trả về một lần duy nhất cho chủ sở hữu khi tạo; trong bảng \texttt{share\_links}, máy chủ chỉ lưu giá trị băm \texttt{token\_hash = SHA-256(raw\_token)} (64~ký tự hex). Đối chiếu hash dùng \texttt{CRYPTO\_memcmp} và xóa bộ đệm tạm bằng \texttt{OPENSSL\_cleanse}. Ba chế độ chia sẻ gồm:
+\begin{itemize}[leftmargin=1.5em, itemsep=0.18em]
+  \item \textbf{\texttt{url\_public}:} Ai sở hữu liên kết hợp lệ đều truy cập được bản mã trong phạm vi thời hạn (1~giây đến 30~ngày) và số lượt còn lại.
+  \item \textbf{\texttt{url\_auth}:} Bắt buộc đăng nhập bằng JWT hợp lệ; có thể ràng buộc đúng một người nhận duy nhất (\texttt{COLLATE NOCASE}).
+  \item \textbf{\texttt{e2ee\_direct}:} Bắt buộc xác thực JWT kèm người nhận chỉ định và lưu đủ 5 trường siêu dữ liệu trao đổi khóa bất đồng bộ (khóa công khai tạm người gửi, salt HKDF, bản mã DEK bọc, IV và thẻ xác thực GCM), ràng buộc trực tiếp bằng \texttt{CHECK} trong SQLite.
+\end{itemize}
+
+\subsubsection{Sơ đồ luồng chia sẻ, thứ tự xác thực 5 bước và dọn dẹp}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/diagrams/flow_create_share.pdf}
+  \caption{Sơ đồ tuần tự luồng tạo URL chia sẻ tạm thời hoặc chia sẻ E2EE.}
+  \label{fig:create-share}
+\end{figure}
+
+Khi nhận yêu cầu \texttt{GET /api/v1/\allowbreak shares/\allowbreak\{raw\_token\}}, phương thức xử lý \texttt{AccessManager::\allowbreak access\_share} thực thi tuần tự 5 bước (Hình~\ref{fig:access-verify}): đặt kiểm tra thu hồi và hết hạn (Bước 2, 3) trước xác thực người dùng (Bước 4) để trả đúng \texttt{410 Gone} cho liên kết đã vô hiệu hóa, và đặt bước trừ lượt (Bước 5) sau cùng để lỗi \texttt{401}/\texttt{403} không làm tiêu hao lượt của người nhận hợp lệ.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.88\textheight,keepaspectratio]{flow_access_verification.png}
+  \caption{Sơ đồ quy trình xác thực 5 bước bắt buộc khi truy cập liên kết chia sẻ.}
+  \label{fig:access-verify}
+\end{figure}
+
+Hình~\ref{fig:revoke-cleanup} mô tả ba cơ chế thu hồi, xóa liên tầng và dọn dẹp định kỳ mỗi 60 giây. Cơ chế callback \texttt{note\_ids\_to\_delete} đã được cài đặt và kiểm thử ở tầng module \textit{Access Control} (\texttt{test\_access\_control.cpp}); trong máy chủ \texttt{crypto\_app} hiện tại (\texttt{application.cpp}), lịch nền 60 giây mới sử dụng callback này để dọn các phiên \texttt{user\_sessions} hết hạn, còn việc nối trực tiếp xóa bản ghi \texttt{notes} và tệp \texttt{.enc} trên đĩa là hướng mở rộng nêu ở Mục~6.2.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{flow_revoke_cleanup.png}
+  \caption{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ (callback \texttt{note\_ids\_to\_delete} đã kiểm thử ở tầng module; trên \texttt{crypto\_app} hiện tại lịch nền 60~giây dùng để dọn \texttt{user\_sessions} hết hạn, chưa nối xóa tệp \texttt{.enc} --- xem Mục~6.2).}
+  \label{fig:revoke-cleanup}
+\end{figure}
+
+\subsubsection{Cập nhật nguyên tử chống TOCTOU và quản lý tài nguyên (RAII / PRAGMA)}
+
+\texttt{SqliteShareStore} hợp nhất việc kiểm tra và tăng bộ đếm lượt xem thành \textbf{một phép cập nhật nguyên tử duy nhất} kết hợp khóa \texttt{std::mutex} ở tầng ứng dụng. Bản ghi chỉ được tăng bộ đếm thêm 1 khi thỏa mãn đồng thời bốn điều kiện:
+\begin{align*}
+  &\text{token\_hash} = h \;\land\;
+  \text{revoked\_at} = \text{NULL} \;\land\;
+  \text{expires\_at} > t_{\text{now}} \\
+  &\quad \land\; \bigl(\text{max\_access\_count} = \text{NULL} \;\lor\; \text{access\_count} < \text{max\_access\_count}\bigr).
+\end{align*}
+Máy chủ chỉ trả \texttt{200 OK} khi số dòng bị tác động bằng đúng 1; nếu bằng 0, hệ thống tra cứu trạng thái hiện hành để phân biệt chính xác \texttt{404 Not Found} hay \texttt{410 Gone}. Mọi truy vấn đều tham số hóa 100\% (\textit{Prepared Statements} kèm \texttt{SQLITE\_TRANSIENT}), tay cầm câu lệnh bọc bằng \texttt{std::unique\_ptr} (RAII), tác vụ dọn dẹp chạy trong giao dịch \texttt{BEGIN IMMEDIATE} và mỗi kết nối SQLite bật đủ 5 cờ \texttt{PRAGMA}: \texttt{foreign\_keys = ON}, \texttt{journal\_mode = WAL}, \texttt{synchronous = NORMAL}, \texttt{busy\_timeout = 5000} và \texttt{secure\_delete = ON}.
+

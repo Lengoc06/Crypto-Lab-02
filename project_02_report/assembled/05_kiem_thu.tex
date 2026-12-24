@@ -1,0 +1,80 @@
+% ==============================================================================
+% Mục 5: Kiểm thử toàn hệ thống & CI/CD (1 bảng CTest duy nhất + 1 mục CI duy nhất)
+% ==============================================================================
+
+\section{Kiểm thử Toàn hệ thống và CI/CD Bảo mật}
+
+Hệ thống áp dụng chiến lược kiểm thử đa tầng gồm \textbf{Unit Test}, \textbf{Negative Test}, \textbf{Known Answer Tests} theo chuẩn quốc tế \textbf{RFC~7748}~\cite{rfc7748} (X25519) và \textbf{RFC~5869}~\cite{rfc5869} (HKDF-SHA256), \textbf{Concurrency Stress Test} ($16$ luồng đồng thời) và \textbf{Live End-to-End Integration Test} chạy máy chủ thật trên \texttt{127.0.0.1}.
+
+\subsection{Tổng hợp kết quả 6/6 bộ kiểm thử tự động (CTest)}
+
+Các bộ test nằm trong thư mục \texttt{project\_02\_test/} và được thực thi bằng lệnh \texttt{ctest} kèm cờ \texttt{--output-on-failure} và \texttt{--no-tests=error}. Tại commit \texttt{ced861d}, toàn bộ \textbf{6/6 bộ kiểm thử} đều đạt \textbf{100\% PASS} trên cả ba nền tảng kiểm chứng của nhóm. Bảng~\ref{tab:unified-ctest} trình bày chi tiết kết quả theo mốc \textbf{Ubuntu 24.04} (tổng thời gian thực tế \textbf{15.37~giây}, tổng cộng thời gian từng test là 15.31~giây do chênh lệch điều phối tiến trình của CTest), minh chứng bằng Hình~\ref{fig:ctest-pass-screenshot}.
+
+\clearpage
+{\footnotesize\setstretch{1.08}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.04}
+\begin{xltabular}{\textwidth}{L{3.4cm} Y C{1.45cm} C{1.25cm}}
+\caption{Bảng tổng hợp kết quả 6/6 bộ kiểm thử CTest tại commit \texttt{ced861d} (mốc Ubuntu 24.04: 15.37~giây)}
+\label{tab:unified-ctest}\\
+\toprule
+\textbf{Bộ test (CTest)} & \textbf{Các kịch bản Positive, Negative và chuẩn đối chiếu chính} & \textbf{Thời gian} & \textbf{Kết quả} \\
+\midrule
+\endfirsthead
+\caption[]{Bảng tổng hợp kết quả 6/6 bộ kiểm thử CTest tại commit \texttt{ced861d} (tiếp theo)}\\
+\toprule
+\textbf{Bộ test (CTest)} & \textbf{Các kịch bản Positive, Negative và chuẩn đối chiếu chính} & \textbf{Thời gian} & \textbf{Kết quả} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{4}{r}{\scriptsize\textit{(Xem tiếp trang sau)}}\\
+\endfoot
+\endlastfoot
+\texttt{db\_schema\_and\_server\_stack} & Kiểm tra đủ 5 cờ PRAGMA SQLite, ràng buộc \texttt{CHECK} (chặn thuật toán không hợp lệ, chặn vượt lượt xem), cập nhật nguyên tử, \texttt{ON DELETE CASCADE} và tích hợp \texttt{nlohmann/json}, \texttt{jwt-cpp}. & 0.06~s & \textbf{PASS} \\
+\texttt{crypto\_core\_tests} & AES-256-GCM (0B, AAD, khác Nonce; sửa 1B CT/Tag/Nonce, sai key/AAD); đóng gói $\ge 28\text{B}$; tệp nhị phân có \texttt{0x00} (Single-Pass, ghi đè tại chỗ, Verify-Before-Write không sinh \texttt{.tmp.*}); X25519 + HKDF bọc/mở DEK + Ephemeral--Ephemeral + chặn điểm 0; \texttt{scrypt}; KAT \textbf{RFC~7748} \& \textbf{RFC~5869}; \texttt{SecureBytes}, \texttt{CRYPTO\_memcmp}, Base64/Base64URL bảo mật; tệp $5\text{ MiB}$ + lật 1~bit tamper. & 3.86~s & \textbf{PASS} \\
+\texttt{access\_control\_and\_sharing} & Token Base64URL $256\text{-bit}$ \& SHA-256; RBAC/Ownership chống IDOR; thứ tự 5 bước (\texttt{404}/\texttt{410}/\texttt{401}/\texttt{403}); chuỗi tấn công SQL Injection; \textbf{stress test tranh chấp 16 luồng} trên In-Memory và SQLite; thu hồi lũy đẳng, cascade delete, \texttt{auto\_delete\_note\_on\_expire} và \texttt{ShareCleanupScheduler}. & 0.10~s & \textbf{PASS} \\
+\texttt{client\_module\_tests} & \texttt{SessionManager} xóa trắng RAM khi đăng xuất/hủy, tách URL phân mảnh \texttt{\#key=}, và luồng Auth/Upload/Share/E2EE/Revoke/Error ở chế độ \texttt{--mock}. & 1.16~s & \textbf{PASS} \\
+\texttt{server\_api\_tests} & Đăng ký/đăng nhập (username rỗng/\texttt{"ab"}/65 ký tự/ký tự lạ \texttt{400}, trùng khác hoa thường \texttt{409}, khóa công khai toàn 0 \texttt{400}, sai mật khẩu \texttt{401}, JWT giả/hết hạn \texttt{401}, đăng xuất \texttt{204} rồi dùng lại JWT cũ \texttt{401}); IDOR (\texttt{403}), Path Traversal (\texttt{400}), tranh chấp 2 luồng cho lượt xem cuối. & 4.55~s & \textbf{PASS} \\
+\texttt{e2e\_integration\_tests} & Khởi chạy máy chủ thật \texttt{127.0.0.1} + \texttt{ApiClient} + \texttt{CryptoCore}: Auth (mật khẩu ngắn $< 12$ trả \texttt{400}, sai mật khẩu \texttt{401}); tải \texttt{.pdf} mã hóa xác minh tệp \texttt{.enc} không lộ bản rõ; chia sẻ \texttt{\#key=} (\texttt{max\_views=1} $\rightarrow$ \texttt{410}) và revoke (\texttt{410}); E2EE cho Bob giải mã đúng 100\% (chặn \texttt{401}/\texttt{403}); xóa ghi chú dọn sạch \texttt{.enc} + cascade; đăng xuất thu hồi JWT (\texttt{401}). & 5.58~s & \textbf{PASS} \\
+\midrule
+\multicolumn{2}{l}{\textbf{Tổng cộng (Ubuntu 24.04 --- 6/6 bộ kiểm thử đạt 100\%)}} & \textbf{15.37~s} & \textbf{PASS} \\
+\bottomrule
+\multicolumn{4}{@{}p{\textwidth}@{}}{\vspace{3pt}\raggedright\scriptsize\textbf{Ghi chú đối chiếu trên các nền tảng khác (cùng mã nguồn commit \texttt{ced861d} / nhánh \texttt{main}):} trên \textbf{Windows~11 (MSYS2 UCRT64)} đạt \textbf{6/6 PASS} với tổng thời gian \textbf{17,80~s} (0 lỗi, 0 cảnh báo biên dịch, 0/8 vi phạm Semgrep, 0 cảnh báo Gitleaks); trên \textbf{macOS 15.8.3 (ARM64, tắt \texttt{BUILD\_TUI})} đạt \textbf{6/6 PASS}.}\\
+\end{xltabular}
+}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/ctest_pass.png}
+\caption{Minh chứng kết quả chạy bộ kiểm thử tự động CTest trên Ubuntu 24.04 (\texttt{100\% tests passed, 0 tests failed out of 6}, tổng thời gian thực tế \texttt{15.37 sec})}
+\label{fig:ctest-pass-screenshot}
+\end{figure}
+
+\subsection{Tích hợp liên tục (CI/CD) và kiểm tra bảo mật mã nguồn}
+
+Quy trình \textbf{GitHub Actions CI} (\texttt{.github/workflows/security-ci.yml}) được cấu hình chạy tự động trên \textbf{mọi lần mở Pull Request (PR)} cũng như mọi lượt \textit{push} vào nhánh \texttt{main} và \texttt{dev}, gồm 3 tác vụ song song:
+\begin{enumerate}[leftmargin=1.6em, itemsep=0.22em]
+    \item \textbf{Biên dịch, CTest, Sanitizers \& Cppcheck:} CMake dựng chương trình kèm cờ cảnh báo bảo mật nghiêm ngặt (\texttt{-Wall -Wextra -Wformat=2 -Wformat-security -Werror=format-security}) cùng \textbf{AddressSanitizer/LeakSanitizer} và \textbf{UndefinedBehaviorSanitizer}; chạy toàn bộ 6 bộ CTest và phân tích tĩnh bằng \textbf{Cppcheck}.
+    \item \textbf{Crypto SAST (Semgrep):} Quét mã nguồn \texttt{project\_02\_source/} theo bộ quy tắc \texttt{p/c} và 8 quy tắc cấm dùng sai mật mã đặc thù của Đồ án~2 (AES-ECB, MD5/SHA-1, RNG yếu, API OpenSSL~1.x lỗi thời, hàm chuỗi không an toàn, gọi shell, \texttt{memset}/\texttt{memcmp} trên dữ liệu nhạy cảm).
+    \item \textbf{Secret Leak \& Library Security:} Quét rò rỉ bí mật toàn bộ lịch sử Git bằng \textbf{Gitleaks OSS} (\texttt{v8.30.1}), quét lỗ hổng phụ thuộc và lỗi cấu hình bằng \textbf{Trivy} (\texttt{v0.36.0}), đồng thời kiểm tra mọi thư viện \texttt{FetchContent} đều đã khóa chặt phiên bản (không dùng nhánh động).
+\end{enumerate}
+
+Toàn bộ lịch sử các lần chạy CI được lưu trữ công khai tại \url{https://github.com/Lengoc06/Crypto-Lab-02/actions}. Bảng~\ref{tab:lab02-ci-results} minh họa kết quả \textbf{một lần chạy thực tế trên GitHub Actions} --- lần chạy \href{https://github.com/Lengoc06/Crypto-Lab-02/actions/runs/50845307263}{số \texttt{50845307263}} ngày 21/12/2026 trên nhánh \texttt{main} tại commit \texttt{ced861d} --- hoàn tất thành công cả 3/3 tác vụ.
+
+\begin{table}[H]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.16}
+    \caption{Kết quả một lần chạy thực tế trên GitHub Actions (số \texttt{50845307263} tại commit \texttt{ced861d}, Ubuntu CI)}
+    \label{tab:lab02-ci-results}
+    \begin{tabularx}{\textwidth}{L{5.0cm} Y C{2.3cm}}
+        \toprule
+        \textbf{Tác vụ} & \textbf{Bước đã chạy} & \textbf{Kết quả} \\
+        \midrule
+        Build, CTest, Sanitizers \& Cppcheck & Biên dịch với ASan/LSan và UBSan, chạy 6/6 CTest và Cppcheck. & \textbf{Thành công} \\
+        Crypto SAST (Semgrep) & Quét phân tích tĩnh C/C++ theo \texttt{p/c} và 8 quy tắc mật mã Lab~02. & \textbf{Thành công} \\
+        Secret Leak \& Library Security & Quét Gitleaks, Trivy và kiểm tra ghim phiên bản \texttt{FetchContent}. & \textbf{Thành công} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
