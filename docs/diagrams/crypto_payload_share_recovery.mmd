@@ -1,0 +1,39 @@
+flowchart TB
+    subgraph ClientA["1. Vùng tin cậy Client A (Người gửi)"]
+        direction LR
+        DEK["DEK 32B (SecureBytes)<br/>Giữ cục bộ tại Client A"]
+        ShareLink["Liên kết chia sẻ tạm (url_public / url_auth):<br/>/api/v1/shares/{raw_token}#key=base64url(DEK)"]
+        Wrap["Gói E2EE WrappedDekPackage (124B / 172B Base64):<br/>eph_pub_A (32B), kdf_salt (32B),<br/>wrapped_dek (iv 12B / ct 32B / tag 16B)"]
+
+        DEK -->|"Mã hóa Base64URL<br/>không padding"| ShareLink
+        DEK -->|"Bọc khóa bằng X25519<br/>+ HKDF-SHA256"| Wrap
+    end
+
+    subgraph ServerSide["2. Máy chủ Zero-Knowledge (KHÔNG bao giờ thấy DEK hay #key=)"]
+        direction LR
+        ShareTbl["Bảng share_links (schema.sql):<br/>token_hash (64 hex SHA-256),<br/>share_type (url_public / url_auth / e2ee_direct),<br/>require_auth, recipient_user_id, expires_at,<br/>access_count ≤ max_access_count, revoked_at,<br/>5 cột E2EE (dh_* và wrapped_key_*)"]
+        DiskEnc["Kho bản mã đĩa:<br/>{data_dir}/notes/{note_id}.enc<br/>(đối chiếu lại SHA-256 trước khi trả)"]
+
+        ShareTbl -->|"Qua đủ 5 bước xác thực<br/>& cập nhật nguyên tử"| DiskEnc
+    end
+
+    subgraph ClientB["3. Vùng tin cậy Client B (Người nhận)"]
+        direction LR
+        UrlParse["Tách URL cục bộ (parse_share_url):<br/>Chỉ gửi {raw_token} lên Server,<br/>giữ nguyên #key= tại Client"]
+        SecDek["Khôi phục DEK thẳng vào SecureBytes:<br/>base64url_decode_secure(#key=)<br/>hoặc unwrap_dek_e2ee()"]
+        Dec["decrypt_file (2 lượt Verify-Before-Write):<br/>Xác thực Tag → Khôi phục tệp gốc 100%<br/>và gọi OPENSSL_cleanse()"]
+
+        UrlParse --> SecDek
+        SecDek --> Dec
+    end
+
+    Wrap -->|"POST /api/v1/notes/{id}/share<br/>(Bearer JWT, e2ee_direct)"| ShareTbl
+    ShareLink -.->|"Truyền ngoài băng (Out-of-Band)<br/>KHÔNG gửi #key= lên Server"| UrlParse
+    UrlParse -->|"GET /api/v1/shares/{raw_token}"| ShareTbl
+    DiskEnc -->|"200 OK (encrypted_payload_b64<br/>+ gói E2EE nếu có)"| Dec
+
+    style ClientA fill:#f0f6ff,stroke:#1d4ed8,stroke-width:1.5px,color:#0f172a
+    style ServerSide fill:#fff7ed,stroke:#c2410c,stroke-width:1.5px,color:#0f172a
+    style ClientB fill:#ecfdf5,stroke:#047857,stroke-width:1.5px,color:#0f172a
+    style DEK fill:#dbeafe,stroke:#1d4ed8,stroke-width:1.5px
+    style SecDek fill:#d1fae5,stroke:#047857,stroke-width:1.5px

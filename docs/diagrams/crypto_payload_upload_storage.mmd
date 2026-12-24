@@ -1,0 +1,31 @@
+flowchart LR
+    subgraph ClientA["1. Vùng tin cậy Client A (Người gửi)"]
+        direction TB
+        Plain["Tệp gốc (.txt, .pdf, .docx)<br/>0B – 10 MiB (MAX_NOTE_BYTES)"]
+        DEK["DEK 32B (SecureBytes)<br/>Giữ tại SessionManager / Vault"]
+        Enc["AES-256-GCM + SHA-256<br/>Single-Pass Streaming 64 KiB"]
+        EncFmt["Tệp .enc phẳng (≥ 28B):<br/>[12B Nonce] || [Ciphertext] || [16B Tag]<br/>Đóng gói JSON: encrypted_payload_b64"]
+        Meta["FileEncryptionMetadata:<br/>iv_b64, auth_tag_b64,<br/>ciphertext_sha256, size"]
+
+        Plain --> Enc
+        DEK --> Enc
+        Enc --> EncFmt
+        Enc --> Meta
+    end
+
+    subgraph ServerSide["2. Máy chủ Zero-Knowledge (C++17 + SQLite3)"]
+        direction TB
+        ApiDecode["note_routes & note_store:<br/>Giải mã Base64, unpack Nonce/Tag,<br/>tự tính lại SHA-256"]
+        DiskEnc["Lưu trữ đĩa nhị phân thuần:<br/>{data_dir}/notes/{note_id}.enc<br/>(UUIDv4 chống Path Traversal)"]
+        NotesTbl["Bảng notes (schema.sql):<br/>id, owner_id, original_filename (1..255),<br/>storage_path, file_size_bytes (≥ 0),<br/>ciphertext_sha256 (64 hex),<br/>iv_b64 (≥ 16), auth_tag_b64 (≥ 16),<br/>cipher_algorithm = AES-256-GCM"]
+
+        ApiDecode -->|"Ghi nguyên tử (.part → .enc)"| DiskEnc
+        ApiDecode -->|"Prepared Statement"| NotesTbl
+    end
+
+    EncFmt -->|"POST /api/v1/notes<br/>(Bearer JWT, Base64 JSON)"| ApiDecode
+    Meta -.->|"Đối chiếu metadata<br/>và ràng buộc CHECK DB"| NotesTbl
+
+    style ClientA fill:#f0f6ff,stroke:#1d4ed8,stroke-width:1.5px,color:#0f172a
+    style ServerSide fill:#fff7ed,stroke:#c2410c,stroke-width:1.5px,color:#0f172a
+    style DEK fill:#ecfdf5,stroke:#047857,stroke-width:1.5px
