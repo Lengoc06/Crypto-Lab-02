@@ -68,8 +68,14 @@
     \pagenumbering{roman}
     \tableofcontents
     \newpage
-    % \listoffigures % Bỏ comment nếu bài viết có nhiều hình ảnh
-    % \listoftables  % Bỏ comment nếu bài viết có nhiều bảng biểu
+    \phantomsection
+    \addcontentsline{toc}{section}{Danh mục hình ảnh}
+    \listoffigures
+    \newpage
+    \phantomsection
+    \addcontentsline{toc}{section}{Danh mục bảng biểu}
+    \listoftables
+    \newpage
     
     % Bắt đầu nội dung chính: Bật Header chuẩn và đánh số trang Ả Rập
     \pagestyle{fancy}

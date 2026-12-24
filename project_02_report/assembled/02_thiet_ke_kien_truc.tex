@@ -191,7 +191,7 @@ Tệp lược đồ \texttt{project\_02\_source/sql/schema.sql} định nghĩa t
         \put(126,31){\vector(0,-1){12}}
         \put(117,35){\makebox(0,0)[b]{\footnotesize \shortstack{\texttt{created\_by}\\\texttt{recipient\_user\_id}}}}
     \end{picture}
-    \caption{Sơ đồ thực thể liên kết rút gọn của 4 bảng cốt lõi trong luồng chính (trên tổng số 6 bảng của \texttt{schema.sql})}
+    \caption[Sơ đồ thực thể liên kết rút gọn của 4 bảng cốt lõi]{Sơ đồ thực thể liên kết rút gọn của 4 bảng cốt lõi trong luồng chính (trên tổng số 6 bảng của \texttt{schema.sql})}
     \label{fig:lab02-server-erd}
 \end{figure}
 
@@ -361,7 +361,7 @@ Hình~\ref{fig:revoke-cleanup} mô tả ba cơ chế thu hồi, xóa liên tần
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.95\textwidth]{flow_revoke_cleanup.png}
-  \caption{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ (callback \texttt{note\_ids\_to\_delete} đã kiểm thử ở tầng module; trên \texttt{crypto\_app} hiện tại lịch nền 60~giây dùng để dọn \texttt{user\_sessions} hết hạn, chưa nối xóa tệp \texttt{.enc} --- xem Mục~6.2).}
+  \caption[Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ.]{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ (callback \texttt{note\_ids\_to\_delete} đã kiểm thử ở tầng module; trên \texttt{crypto\_app} hiện tại lịch nền 60~giây dùng để dọn \texttt{user\_sessions} hết hạn, chưa nối xóa tệp \texttt{.enc} --- xem Mục~6.2).}
   \label{fig:revoke-cleanup}
 \end{figure}
 
