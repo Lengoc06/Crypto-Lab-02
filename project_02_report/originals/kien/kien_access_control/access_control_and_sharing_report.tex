@@ -190,12 +190,12 @@ Khi nhận yêu cầu truy cập \texttt{GET /api/v1/shares/\{raw\_token\}}, ph�
 
 \subsubsection{Luồng thu hồi liên kết, xóa ghi chú và tự động dọn dữ liệu}
 
-Hình~\ref{fig:revoke-cleanup} tổng hợp ba cơ chế vô hiệu hóa dữ liệu: (1) chủ sở hữu chủ động thu hồi trước hạn (\textit{revoke}) theo mã \texttt{share\_id} hoặc theo \texttt{raw\_token} với tính chất lũy đẳng (\textit{idempotent}, trả \texttt{204 No Content}); (2) khi xóa ghi chú gốc, ràng buộc khóa ngoại \texttt{ON DELETE CASCADE} lập tức xóa toàn bộ liên kết liên quan; và (3) luồng nền \texttt{ShareCleanupScheduler} chạy định kỳ mỗi 60 giây để dọn sạch các bản ghi hết hạn, đã thu hồi hoặc đã dùng hết lượt xem.
+Hình~\ref{fig:revoke-cleanup} tổng hợp ba cơ chế vô hiệu hóa dữ liệu: (1) chủ sở hữu chủ động thu hồi trước hạn (\textit{revoke}) theo mã \texttt{share\_id} hoặc theo \texttt{raw\_token} với tính chất lũy đẳng (\textit{idempotent}, trả \texttt{204 No Content}); (2) khi xóa ghi chú gốc, ràng buộc khóa ngoại \texttt{ON DELETE CASCADE} lập tức xóa toàn bộ liên kết liên quan; và (3) luồng nền \texttt{ShareCleanupScheduler} chạy định kỳ mỗi 60 giây để dọn sạch các bản ghi hết hạn, đã thu hồi hoặc đã dùng hết lượt xem. Lưu ý rằng cơ chế trả danh sách \texttt{note\_ids\_to\_delete} qua hàm gọi lại (\textit{callback}) đã được cài đặt và kiểm thử ở tầng module \texttt{crypto\_access\_control}; trong bản tích hợp \texttt{crypto\_app} hiện tại, \textit{callback} này được dùng để dọn các phiên đăng nhập \texttt{user\_sessions} hết hạn, còn việc nối trực tiếp xóa bản ghi \texttt{notes} và tệp \texttt{.enc} trên đĩa là hướng mở rộng ở phần Cải tiến tương lai.
 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\textwidth]{flow_revoke_cleanup.png}
-  \caption{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp tự động định kỳ.}
+  \caption{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp định kỳ (hiện \texttt{crypto\_app} dọn \texttt{user\_sessions}; \texttt{note\_ids\_to\_delete} đã sẵn sàng ở tầng module).}
   \label{fig:revoke-cleanup}
 \end{figure}
 
