@@ -8,7 +8,7 @@ Hệ thống áp dụng chiến lược kiểm thử đa tầng gồm \textbf{Un
 
 \subsection{Tổng hợp kết quả 6/6 bộ kiểm thử tự động (CTest)}
 
-Các bộ test nằm trong thư mục \texttt{project\_02\_test/} và được thực thi bằng lệnh \texttt{ctest} kèm cờ \texttt{--output-on-failure} và \texttt{--no-tests=error}. Tại commit \texttt{ced861d}, toàn bộ \textbf{6/6 bộ kiểm thử} đều đạt \textbf{100\% PASS} trên cả ba nền tảng kiểm chứng của nhóm. Bảng~\ref{tab:unified-ctest} trình bày chi tiết kết quả theo mốc \textbf{Ubuntu 24.04} (tổng thời gian thực tế \textbf{15.37~giây}, tổng cộng thời gian từng test là 15.31~giây do chênh lệch điều phối tiến trình của CTest), minh chứng bằng Hình~\ref{fig:ctest-pass-screenshot}.
+Các bộ test nằm trong thư mục \texttt{project\_02\_test/} và được thực thi bằng lệnh \texttt{ctest} kèm cờ \texttt{--output-on-failure} và \texttt{--no-tests=error}. Tại commit \texttt{ced861d}, toàn bộ \textbf{6/6 bộ kiểm thử} đều đạt \textbf{100\% PASS} trên cả ba nền tảng kiểm chứng của nhóm. Bảng~\ref{tab:unified-ctest} trình bày chi tiết kết quả theo mốc \textbf{Ubuntu 24.04} (tổng thời gian thực tế \textbf{15.37~giây}, tổng cộng thời gian từng test là 15.31~giây do chênh lệch điều phối tiến trình của CTest), minh chứng bằng Hình~\ref{fig:ctest-pass-screenshot}. Phiên chạy này được thực hiện trên máy \textbf{MSI Katana 15 B13VFK} (CPU \texttt{13th Gen Intel Core i7-13620H}, 16~luồng, RAM 16~GiB) chạy hệ điều hành \textbf{Linux Mint 22.3 x86\_64} (nền Ubuntu~24.04, Kernel \texttt{7.0.0-43-generic}).
 
 \clearpage
 {\footnotesize\setstretch{1.08}
@@ -46,7 +46,7 @@ Các bộ test nằm trong thư mục \texttt{project\_02\_test/} và được t
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.92\textwidth]{figures/ctest_pass.png}
-\caption[Minh chứng kết quả chạy 6/6 bộ kiểm thử CTest trên Ubuntu 24.04.]{Minh chứng kết quả chạy bộ kiểm thử tự động CTest trên Ubuntu 24.04 (\texttt{100\% tests passed, 0 tests failed out of 6}, tổng thời gian thực tế \texttt{15.37 sec})}
+\caption[Minh chứng kết quả chạy 6/6 bộ kiểm thử CTest trên Ubuntu 24.04]{Minh chứng kết quả chạy bộ kiểm thử tự động CTest trên Ubuntu 24.04 (\texttt{100\% tests passed, 0 tests failed out of 6}, tổng thời gian thực tế \texttt{15.37 sec})}
 \label{fig:ctest-pass-screenshot}
 \end{figure}
 
