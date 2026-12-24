@@ -1,0 +1,84 @@
+% ==============================================================================
+% BIỂU MẪU BÁO CÁO VÀ BÀI TẬP KHOA CÔNG NGHỆ THÔNG TIN - ĐH KHTN (ĐHQG-HCM)
+% Biên dịch bằng: XeLaTeX hoặc LuaLaTeX
+% ==============================================================================
+\documentclass[12pt,a4paper]{article}
+\usepackage{scrextend}
+\changefontsizes{13pt}
+
+% Nạp gói cấu hình chuẩn nhận diện FIT - HCMUS
+\usepackage{fit_hcmus}
+\let\OldUnderscore\_
+\renewcommand{\_}{\OldUnderscore\allowbreak}
+\usepackage{microtype}
+\usepackage{float}
+\emergencystretch=3em
+
+% ==============================================================================
+% KHAI BÁO THÔNG TIN BÀI TẬP / ĐỒ ÁN
+% ==============================================================================
+\courseid{CTT404}
+\coursename{NHẬP MÔN MÃ HÓA - MẬT MÃ}
+\reportsubtitle{BÁO CÁO ĐỒ ÁN 2}
+\title{ỨNG DỤNG CHIA SẺ GHI CHÚ BẢO MẬT (CRYPTO-LAB-02)}
+\instructor{\begin{tabular}[t]{@{}l@{}}PGS.TS. Nguyễn Đình Thúc \\ Thầy Trần Hải Anh Điền\end{tabular}}
+\classid{24CNTThuc2}
+\academicyear{Học kỳ I, 2026 - 2027}
+
+% Khai báo danh sách sinh viên thực hiện
+\author{
+    \begin{tabular}{lll}
+        \textbf{MSSV} & \textbf{Họ và tên} & \textbf{Email sinh viên} \\
+        24127005 & Sử Trường Giang & stgiang2422@clc.fit.hcmus.edu.vn \\
+        24127068 & Nguyễn Trung Kiên & ntkien2418@clc.fit.hcmus.edu.vn \\
+        24127090 & Lê Trần Nguyên Ngọc & ltnngoc2415@clc.fit.hcmus.edu.vn \\
+        24127209 & Trịnh Minh Ngọc & tmngoc2430@clc.fit.hcmus.edu.vn
+    \end{tabular}
+}
+
+% ==============================================================================
+% CHỌN CHẾ ĐỘ HIỂN THỊ (PROJECT HOẶC ASSIGNMENT/LAB)
+% Đặt true nếu là Báo cáo đồ án (có trang bìa riêng, mục lục)
+% Đặt false nếu là Bài tập cá nhân / Lab ngắn gọn (dùng header đầu trang 1)
+% ==============================================================================
+\newif\ifisprojectreport
+\isprojectreporttrue % <--- ĐỔI THÀNH \isprojectreportfalse CHO BÀI TẬP NGẮN
+
+\begin{document}
+
+\ifisprojectreport
+    % --- CHẾ ĐỘ 1: BÁO CÁO ĐỒ ÁN MÔN HỌC (PROJECT REPORT) ---
+    \makecoverpage
+    
+    % Trang Mục lục (chỉ hiển thị số trang La Mã ở dưới, không có header)
+    \pagestyle{plain}
+    \pagenumbering{roman}
+    \tableofcontents
+    \newpage
+    % \listoffigures % Bỏ comment nếu bài viết có nhiều hình ảnh
+    % \listoftables  % Bỏ comment nếu bài viết có nhiều bảng biểu
+    
+    % Bắt đầu nội dung chính: Bật Header chuẩn và đánh số trang Ả Rập
+    \pagestyle{fancy}
+    \pagenumbering{arabic}
+\else
+    % --- CHẾ ĐỘ 2: BÀI TẬP THỰC HÀNH / LAB NGẮN (ASSIGNMENT / LAB) ---
+    \pagestyle{fancy}
+    \makeassignmentheader
+    \pagenumbering{arabic}
+\fi
+
+% ==============================================================================
+% CÁC CHƯƠNG MỤC NỘI DUNG (SECTIONS)
+% ==============================================================================
+\input{sections/01_overview_and_client}
+\input{sections/05_testing_summary}
+
+% ==============================================================================
+% TÀI LIỆU THAM KHẢO (BIBLIOGRAPHY)
+% ==============================================================================
+% \newpage
+% \bibliographystyle{plain}
+% \bibliography{references}
+
+\end{document}

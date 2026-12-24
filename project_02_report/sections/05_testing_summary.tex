@@ -1,0 +1,41 @@
+% ==============================================================================
+% Phần 2: Tổng hợp Kết quả Kiểm thử Tự động (CTest) trên commit ced861d
+% Lưu ý: Tương thích XeLaTeX + fit_hcmus.sty; tuyệt đối KHÔNG chèn mã nguồn.
+% ==============================================================================
+
+\section{Tổng hợp Kiểm thử Tự động (CTest)}
+
+Toàn bộ các phân hệ của ứng dụng \textbf{Crypto-Lab-02} được kiểm chứng tích hợp thông qua bộ kiểm thử tự động \textbf{CTest} đã cấu hình sẵn trong \texttt{CMakeLists.txt}. Các bộ test nằm trong thư mục \texttt{project\_02\_test/} và được thực thi ngay sau khi biên dịch thư mục \texttt{build} bằng lệnh \texttt{ctest} kèm hai tùy chọn chính: \texttt{--output-on-failure} (in chi tiết nhật ký khi có ca kiểm thử thất bại) và \texttt{--no-tests=error} (trả lỗi nếu không phát hiện bài kiểm thử nào).
+
+\subsection{Kết quả chạy kiểm thử mới nhất (commit \texttt{ced861d})}
+
+Sau khi biên dịch lại toàn bộ mục tiêu từ mã nguồn hiện tại trên nhánh \texttt{docs/report-client} (tách từ \texttt{origin/main} tại commit \texttt{ced861d}), cả \textbf{6/6 bộ kiểm thử} đều vượt qua với tỷ lệ đạt \textbf{100\%} trong tổng thời gian thực tế \textbf{15.37~giây}. Bảng~\ref{tab:ctest-summary} tổng hợp phạm vi kiểm thử tổng quát, thời gian thực thi và kết quả của từng bộ test.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Kết quả thực thi 6 bộ kiểm thử CTest trên commit \texttt{ced861d} (6/6 PASS --- 15.37~giây)}
+\label{tab:ctest-summary}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{1.9cm} >{\centering\arraybackslash}p{1.6cm}}
+\toprule
+\textbf{Bộ test (CTest)} & \textbf{Phạm vi kiểm thử tổng quát} & \textbf{Thời gian} & \textbf{Kết quả} \\
+\midrule
+\texttt{db\_schema\_and\_server\_stack} & Khởi tạo lược đồ SQLite, các cờ PRAGMA bảo mật, ràng buộc toàn vẹn và tích hợp thư viện JSON/JWT. & 0.06~s & \textbf{PASS} \\
+\texttt{crypto\_core\_tests} & Phép toán mã hóa/giải mã AES-256-GCM, xử lý tệp nhị phân lớn theo luồng, trao đổi khóa X25519 + HKDF và tiện ích bộ nhớ an toàn. & 3.86~s & \textbf{PASS} \\
+\texttt{access\_control\_and\_sharing} & Vòng đời liên kết chia sẻ tạm thời, chính sách phân quyền, thứ tự kiểm tra truy cập, dọn dẹp nền và truy cập đồng thời. & 0.10~s & \textbf{PASS} \\
+\texttt{client\_module\_tests} & Quản lý phiên trong RAM (\texttt{SessionManager}), tách URL phân mảnh \texttt{\#key=} và luồng gọi API ở chế độ giả lập (\texttt{--mock}). & 1.16~s & \textbf{PASS} \\
+\texttt{server\_api\_tests} & Xác thực tài khoản, bảo vệ JWT, kiểm tra đầu vào REST API và các ca biên về phân quyền/giới hạn lượt truy cập. & 4.55~s & \textbf{PASS} \\
+\texttt{e2e\_integration\_tests} & Luồng chạy tích hợp đầu-cuối trực tiếp giữa Client và máy chủ thật trên \texttt{127.0.0.1} (đăng nhập, tải lên, chia sẻ, giải mã, thu hồi, đăng xuất). & 5.58~s & \textbf{PASS} \\
+\midrule
+\multicolumn{2}{l}{\textbf{Tổng cộng (6/6 bộ kiểm thử đạt 100\%)}} & \textbf{15.37~s} & \textbf{PASS} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/ctest_pass.png}
+\caption{Minh chứng kết quả chạy bộ kiểm thử tự động CTest (\texttt{100\% tests passed, 0 tests failed out of 6})}
+\label{fig:ctest-pass-screenshot}
+\end{figure}
+
