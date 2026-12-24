@@ -1,0 +1,27 @@
+% ==============================================================================
+\section{Kiểm thử toàn hệ thống}
+% ==============================================================================
+
+Hệ thống áp dụng chiến lược kiểm thử đa tầng gồm \textbf{Unit Test}, \textbf{Negative Test}, \textbf{Known Answer Tests} theo chuẩn quốc tế \textbf{RFC~7748} (X25519) và \textbf{RFC~5869} (HKDF-SHA256), \textbf{Concurrency Stress Test} ($16$ luồng đồng thời) và \textbf{Live End-to-End Integration Test} chạy máy chủ thật trên \texttt{127.0.0.1}. Quy trình kiểm chứng được tự động hóa bằng \textbf{CTest} cùng $3$ tác vụ CI bảo mật trên GitHub Actions: (1)~biên dịch kèm \textbf{ASan/LSan/UBSan}, chạy toàn bộ CTest và phân tích tĩnh \textbf{Cppcheck}; (2)~quét SAST mật mã \textbf{Semgrep} (\texttt{p/c} và $8$ quy tắc Lab~02); (3)~quét rò rỉ bí mật \textbf{Gitleaks OSS}, quét lỗ hổng \textbf{Trivy} và kiểm tra pin phiên bản \texttt{FetchContent}.
+
+Kết quả kiểm chứng Clean-Room Build trên nhánh \texttt{main} với cờ cảnh báo bảo mật CI đạt \textbf{0 lỗi, 0 cảnh báo biên dịch}, \textbf{0/8 vi phạm Semgrep}, \textbf{0 cảnh báo Gitleaks} và \textbf{6/6 bộ CTest PASS (100\%, tổng thời gian 17,80~giây)}, bao phủ trọn vẹn bốn trụ cột đề bài yêu cầu (Bảng~\ref{tab:all-ctests}).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.05}
+\caption{Tổng hợp kết quả kiểm thử tự động toàn hệ thống (6/6 bộ CTest trên nhánh \texttt{main})}
+\label{tab:all-ctests}
+\begin{tabularx}{\textwidth}{L{3.0cm} L{2.2cm} Y L{1.4cm}}
+\toprule
+\textbf{Bộ CTest (File)} & \textbf{Trụ cột đề bài} & \textbf{Phạm vi kịch bản Positive, Negative \& Chuẩn đối chiếu} & \textbf{Kết quả} \\
+\midrule
+\texttt{db\_schema\_and\_\allowbreak server\_stack} (\texttt{test\_db\_\allowbreak schema.cpp}, 2 nhóm) & DB, Auth \& Access Control & Kiểm tra đủ 5 PRAGMA SQLite, ràng buộc \texttt{CHECK} (chặn thuật toán không hợp lệ, chặn vượt lượt xem), cập nhật nguyên tử lượt truy cập, \texttt{ON DELETE CASCADE}, tích hợp \texttt{nlohmann/json} và \texttt{jwt-cpp}. & \textbf{PASS} (0,12s) \\
+\texttt{crypto\_core\_\allowbreak tests} (\texttt{test\_crypto\_\allowbreak core.cpp}, 10 nhóm) & Mã hóa/Giải mã \& E2EE & AES-256-GCM (thường, 0B, AAD, khác Nonce; sửa 1B CT/Tag/Nonce, sai key/AAD); đóng gói $\ge 28\text{B}$; tệp nhị phân có \texttt{0x00} (Single-Pass, ghi đè tại chỗ, Verify-Before-Write không sinh \texttt{.tmp.*}); X25519 + HKDF bọc/mở DEK + Ephemeral--Ephemeral trực tiếp + chặn điểm 0; \texttt{scrypt}; KAT \textbf{RFC~7748} \& \textbf{RFC~5869}; \texttt{SecureBytes} zeroize, \texttt{CRYPTO\_memcmp}, Base64/Base64URL bảo mật; tệp lớn $5\text{ MiB}$ + lật $1\text{ bit}$ tamper. & \textbf{PASS} (3,63s) \\
+\texttt{access\_control\_\allowbreak and\_sharing} (\texttt{test\_access\_\allowbreak control.cpp}, 8 nhóm) & Giới hạn truy cập \& Chia sẻ & Token $256\text{-bit}$ \& SHA-256; RBAC/Ownership chống IDOR; thứ tự $5$ bước (\texttt{404}/\texttt{410}/\texttt{401}/\texttt{403}); \textbf{stress test tranh chấp 16 luồng} trên cả In-Memory và SQLite; Revoke, Cascade Delete, \texttt{auto\_delete\_note\_on\_expire} và \texttt{ShareCleanupScheduler}. & \textbf{PASS} (0,09s) \\
+\texttt{client\_module\_\allowbreak tests} (\texttt{test\_client.cpp}, 4 nhóm) & Client App (4 trụ cột) & Kiểm thử \texttt{SessionManager} xóa sạch RAM khi đăng xuất/hủy, phân tích URL \texttt{\#key=}, và luồng Auth/Upload/Share/E2EE/Revoke/Error ở chế độ mock. & \textbf{PASS} (1,28s) \\
+\texttt{server\_api\_\allowbreak tests} (\texttt{test\_server\_\allowbreak api.cpp}, Live HTTP) & Xác thực, Lưu trữ \& Chia sẻ & Kiểm thử API REST thật: đăng ký/đăng nhập (username rỗng/\texttt{"ab"}/65 ký tự/ký tự lạ \texttt{400}, trùng không phân biệt hoa thường \texttt{409}, khóa công khai toàn 0 \texttt{400}, sai mật khẩu \texttt{401}, JWT giả mạo/hết hạn \texttt{401}); chặn IDOR (\texttt{403}) và Path Traversal (\texttt{400}); tranh chấp đồng thời $2$ luồng vào lượt xem cuối; hủy chia sẻ và xóa tệp \texttt{.enc}. & \textbf{PASS} (4,77s) \\
+\texttt{e2e\_integration\_\allowbreak tests} (\texttt{test\_e2e\_\allowbreak integration.cpp}, Live E2E) & Tích hợp đủ 4 trụ cột & Khởi chạy máy chủ thật \texttt{127.0.0.1} + \texttt{ApiClient} + \texttt{CryptoCore}: Auth (\texttt{400}/\texttt{401}); tải \texttt{.pdf} mã hóa và kiểm tra trực tiếp tệp \texttt{.enc} trên đĩa Server đạt Zero-Knowledge; chia sẻ \texttt{\#key=} (\texttt{base64url\_decode\_secure}, \texttt{max\_views=1} $\rightarrow$ \texttt{410}) và Revoke (\texttt{410}); E2EE cho Bob giải mã đúng $100\%$ (chặn unauth \texttt{401}, chặn Eve \texttt{403}); xóa ghi chú xóa sạch \texttt{.enc} + cascade (\texttt{404}); đăng xuất thu hồi JWT (\texttt{401}). & \textbf{PASS} (7,90s) \\
+\bottomrule
+\end{tabularx}
+\end{table}
