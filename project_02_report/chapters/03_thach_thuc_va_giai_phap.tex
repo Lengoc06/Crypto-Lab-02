@@ -1,0 +1,23 @@
+% ==============================================================================
+\section{Thách thức và Giải pháp}
+% ==============================================================================
+
+Trong suốt quá trình thiết kế, cài đặt và hợp nhất bốn phân hệ, nhóm đã đối mặt và giải quyết triệt để bốn nhóm thách thức kỹ thuật thực tế:
+
+\begin{enumerate}[leftmargin=1.8em, itemsep=0.35em]
+    \item \textbf{Mảng Mật mã và An toàn bộ nhớ:}
+    \begin{itemize}[leftmargin=1.3em, itemsep=0.2em]
+        \item \textit{Dead-Store Elimination với \texttt{memset} \& rò rỉ tay cầm OpenSSL C-API:} Giải quyết bằng lớp RAII \texttt{SecureBytes} cấm sao chép luôn gọi \texttt{OPENSSL\_cleanse} và bọc toàn bộ $6$ loại tay cầm OpenSSL (\texttt{EVP\_CIPHER\_CTX}, \texttt{EVP\_PKEY}, \texttt{EVP\_PKEY\_CTX}, \texttt{EVP\_KDF}, \texttt{EVP\_KDF\_CTX}, \texttt{EVP\_MD\_CTX}) bằng \texttt{std::unique\_ptr} gắn bộ hủy tùy chỉnh.
+        \item \textit{Tấn công kênh kề thời gian, điểm bậc thấp X25519 (RFC~7748) và Base64 Malleability:} Chuẩn hóa so sánh qua \texttt{CRYPTO\_memcmp}, kiểm tra từ chối bí mật chung toàn byte $0$ ở cả Alice, Bob và bước đăng ký trên máy chủ, đồng thời cài bộ giải mã Base64/Base64URL chặt chuẩn RFC~4648 (yêu cầu bit đệm dư bằng $0$).
+        \item \textit{TOCTOU khi giải mã, khóa tay cầm tệp trên Windows và đánh đổi AAD:} Giải quyết bằng giải mã hai lượt Verify-Before-Write kiểm tra lại Tag ở Lượt~2, đóng luồng đọc trước đổi tên nguyên tử để hỗ trợ ghi đè tại chỗ; đồng bộ định dạng \texttt{.enc} phẳng với các cột tách rời của \texttt{schema.sql} bằng cơ chế máy chủ tự giải mã Base64 và tính lại SHA-256. Do \texttt{note\_id} dạng UUIDv4 do máy chủ sinh \textit{sau} khi nhận bản mã để chống IDOR/Path Traversal, luồng tải tệp ghi chú dùng AAD rỗng, còn giao diện \texttt{CryptoCore} hỗ trợ AAD tùy chọn và đã áp dụng trực tiếp cho kho khóa \texttt{vault.cpp}.
+    \end{itemize}
+
+    \item \textbf{Mảng Access Control và Tranh chấp đồng thời (Concurrency):}
+    Khi nhiều yêu cầu gửi đồng thời vào lượt xem cuối cùng của liên kết có giới hạn \texttt{max\_access\_count}, kiểu đọc-rồi-ghi thông thường sẽ gây vượt hạn mức. Nhóm giải quyết bằng cập nhật nguyên tử một câu \texttt{UPDATE} trong giao dịch \texttt{BEGIN IMMEDIATE} kết hợp ràng buộc \texttt{CHECK} ở SQLite, được kiểm chứng chịu tải đồng thời $16$ luồng trong \texttt{test\_access\_control.cpp} và $2$ luồng HTTP trong \texttt{test\_server\_api.cpp}.
+
+    \item \textbf{Mảng Build và Tương thích đa nền tảng (Windows / Linux CI / macOS):}
+    Khi hợp nhất các nhánh, cấu hình ép cứng CMake~4.5.1, biên dịch OpenSSL~4.1.1 từ mã nguồn bằng \texttt{make}/\texttt{Configure} cùng các lệnh gọi hệ thống chỉ có trên POSIX (\texttt{umask}, \texttt{flock}, \texttt{termios}) làm gãy biên dịch trên Windows MinGW và chậm CI. Nhóm đã kiểm toán toàn bộ API OpenSSL (xác nhận $100\%$ tương thích OpenSSL~3.x), chuẩn hóa \texttt{CMakeLists.txt} về \texttt{CMake >= 3.16} với OpenSSL/SQLite3 hệ thống, giữ pin chặt các thư viện \texttt{FetchContent}, bọc \texttt{crypto\_cli} trong \texttt{if(NOT WIN32)}, và bổ sung nhánh \texttt{\#if defined(\_WIN32)} dùng Win32 \texttt{LockFileEx} cho \texttt{LocalFileLock}.
+
+    \item \textbf{Mảng Tích hợp Client--Server và Bảo mật UX TUI:}
+    Phát hiện và đồng bộ hóa toàn bộ khác biệt hợp đồng giữa Client và Server khi chạy thực tế: hỗ trợ hai chiều bộ trường E2EE (\texttt{dh\_kdf\_salt\_b64} / \texttt{e2ee\_kdf\_salt\_b64} và $5$ cột rời / \texttt{wrapped\_dek\_b64}), hiển thị \texttt{created\_at} kiểu số nguyên Unix lẫn chuỗi UTC, tự ghép địa chỉ gốc cho \texttt{share\_url} tương đối trước khi nối \texttt{\#key=}, thống nhất chính sách mật khẩu $12$--$1024$ ký tự, và khắc phục lỗ hổng TOCTOU/sót tệp tạm chứa \texttt{\#key=} trong TUI bằng tên tệp ngẫu nhiên $128\text{-bit}$, quyền \texttt{0600} + \texttt{O\_EXCL} cùng cơ chế tự ghi đè \texttt{0x00} và xóa sạch.
+\end{enumerate}

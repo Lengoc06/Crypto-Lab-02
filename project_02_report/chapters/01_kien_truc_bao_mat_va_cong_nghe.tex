@@ -1,0 +1,78 @@
+% ==============================================================================
+\section{Kiến trúc bảo mật, mật mã và công nghệ toàn hệ thống}
+% ==============================================================================
+
+\subsection{Kiến trúc tổng thể Zero-Knowledge Client--Server (4 phân hệ)}
+
+Hệ thống chia sẻ ghi chú bảo mật \textbf{Crypto-Lab-02} được xây dựng bằng ngôn ngữ \textbf{C++17} theo kiến trúc \textit{Zero-Knowledge Client--Server}, phân tách rõ thành bốn phân hệ độc lập giao tiếp qua hợp đồng REST API \texttt{/api/v1/...} và kiểm chứng chéo bằng bộ kiểm thử tự động:
+
+\begin{itemize}[leftmargin=1.5em, itemsep=0.25em]
+    \item \textbf{Phân hệ Crypto Core} Đảm nhiệm toàn bộ nguyên thủy mật mã bậc cao trên OpenSSL~3.x gồm mã hóa tệp luồng AES-256-GCM, băm SHA-256 một lượt, trao đổi khóa ECDH X25519 + HKDF-SHA256, bọc/mở khóa DEK, dẫn xuất khóa mật khẩu \texttt{scrypt}, bộ đệm bảo mật RAII \texttt{SecureBytes} tự hủy bằng \texttt{OPENSSL\_cleanse}, so sánh hằng thời gian \texttt{CRYPTO\_memcmp} và giải mã Base64/Base64URL bảo mật.
+    \item \textbf{Phân hệ Backend Server, Auth, SQLite DB \& CI} Vận hành máy chủ REST \texttt{crypto\_app} trên \texttt{127.0.0.1} bằng \texttt{cpp-httplib}, xác thực tài khoản và cấp/thu hồi JWT, lưu trữ bản mã nhị phân theo UUIDv4 chống Path Traversal (\texttt{NoteStore}), quản trị cơ sở dữ liệu nhúng SQLite3 gồm $6$ bảng (\texttt{users}, \texttt{user\_sessions}, \texttt{notes}, \texttt{share\_links} đang hoạt động trực tiếp; cùng $2$ bảng \texttt{dh\_sessions} và \texttt{audit\_logs} được thiết kế sẵn ở lược đồ \texttt{schema.sql} làm nền mở rộng, hiện chưa mở HTTP route hay ghi trực tiếp khi chạy), và duy trì quy trình CI bảo mật $3$ tác vụ trên GitHub Actions.
+    \item \textbf{Phân hệ Access Control \& Sharing Engine} Kiểm soát quyền sở hữu chống IDOR, sinh mã chia sẻ $256\text{-bit}$ ngẫu nhiên chỉ lưu băm \texttt{token\_hash}, cưỡng chế thứ tự xác thực $5$ bước, cập nhật nguyên tử lượt xem chống tranh chấp đồng thời, hủy chia sẻ (\textit{revoke}) và chạy tiến trình nền \texttt{ShareCleanupScheduler} định kỳ dọn liên kết hết hạn/hết lượt/bị thu hồi.
+    \item \textbf{Phân hệ Client App CLI/TUI \& Tích hợp} Cung cấp hai ứng dụng đa nền tảng (\texttt{crypto\_client} dòng lệnh và \texttt{crypto\_tui} giao diện FTXUI) cùng tiện ích Vault CLI tùy chọn trên POSIX (\texttt{crypto\_cli}), thực hiện mã hóa/giải mã tệp hoàn toàn cục bộ, giữ URL fragment \texttt{\#key=<base64url>} tách biệt khỏi máy chủ, quản lý khóa trong RAM/Vault và xóa sạch dữ liệu nhạy cảm khi đăng xuất hoặc thoát.
+\end{itemize}
+
+\subsection{Danh sách công cụ và thư viện sử dụng}
+
+Toàn bộ phụ thuộc bên thứ ba được cố định phiên bản tường minh trong \texttt{CMakeLists.txt} (không dùng nhánh động \texttt{main}/\texttt{master}/\texttt{HEAD}). Đối với thư viện mật mã, nhóm thống nhất sử dụng thuần \textbf{OpenSSL~3.x} hệ thống thay vì \texttt{libsodium} vì ba lý do: (1)~AES-256-GCM của OpenSSL~3.x khả chuyển đa nền tảng (tự chọn tăng tốc AES-NI / ARMv8 hoặc phần mềm hằng thời gian, không phụ thuộc cứng AES-NI như \texttt{libsodium}); (2)~đồng bộ trực tiếp với \texttt{jwt-cpp} và \texttt{cpp-httplib} bật TLS; và (3)~hỗ trợ đầy đủ nhóm API bậc cao \texttt{EVP\_*} kết hợp kiểm tra tĩnh Semgrep. Bảng~\ref{tab:tools-libs} tổng hợp đầy đủ công cụ và thư viện của hệ thống.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Danh sách tên và phiên bản chính xác các công cụ, thư viện của hệ thống Crypto-Lab-02}
+\label{tab:tools-libs}
+\begin{tabularx}{\textwidth}{L{2.5cm} L{3.3cm} L{3.3cm} Y}
+\toprule
+\textbf{Nhóm} & \textbf{Công cụ / Thư viện} & \textbf{Phiên bản chính xác} & \textbf{Tích hợp \& Vai trò chính} \\
+\midrule
+Ngôn ngữ \& Compiler & C++17 / MinGW-w64 \texttt{g++} (Ubuntu CI: \texttt{g++}) & \texttt{g++ 15.1.0} (MSYS2 UCRT64); Ubuntu CI theo Actions log & Biên dịch toàn hệ thống với cờ bảo mật \texttt{-Wall -Wextra -Wformat=2 -Werror=format-security} \\
+Build System & CMake & Yêu cầu $\ge 3.16$ (kiểm chứng trên \texttt{3.29.2}) & Cấu hình đa nền tảng Windows/Linux/macOS và điều phối CTest \\
+Mật mã học & OpenSSL (\texttt{Crypto}, \texttt{SSL}) & \texttt{3.5.1} hệ thống (CI: \texttt{libssl-dev} nhánh 3.x) & AES-256-GCM, X25519, HKDF-SHA256, \texttt{EVP\_PBE\_scrypt}, \texttt{EVP\_Q\_mac}, \texttt{RAND\_bytes}, \texttt{OPENSSL\_cleanse}, \texttt{CRYPTO\_memcmp}, TLS \\
+Cơ sở dữ liệu & SQLite3 & \texttt{3.50.3} hệ thống (CI: \texttt{libsqlite3-dev}) & Lưu trữ nhúng, Prepared Statements RAII, WAL, \texttt{secure\_delete}, ràng buộc \texttt{CHECK} \& \texttt{ON DELETE CASCADE} \\
+HTTP / HTTPS & \texttt{yhirose/\allowbreak cpp-httplib} & \texttt{v0.69.0} (pin \texttt{GIT\_TAG}, bật OpenSSL) & Máy chủ REST \texttt{crypto\_app} và HTTP Client trong \texttt{ApiClient} (\texttt{FetchContent}) \\
+JSON & \texttt{nlohmann/json} & \texttt{v3.12.0} (pin URL release) & Serialize/deserialize REST JSON và JSON traits cho \texttt{jwt-cpp} (\texttt{FetchContent}) \\
+JWT & \texttt{Thalhammer/\allowbreak jwt-cpp} & \texttt{v0.7.2} (pin \texttt{GIT\_TAG}, tắt picojson) & Tạo và xác thực JWT \texttt{HS256} theo RFC~7519 cùng OpenSSL~3.x (\texttt{FetchContent}) \\
+Giao diện TUI & \texttt{ArthurSonzogni/\allowbreak FTXUI} & \texttt{v5.0.0} (pin \texttt{GIT\_TAG}, \texttt{BUILD\_TUI=ON}) & Giao diện terminal tương tác đa nền tảng \texttt{crypto\_tui} (\texttt{FetchContent}) \\
+Kiểm thử \& CI bảo mật & CTest, ASan/LSan/\allowbreak UBSan, Cppcheck, Semgrep, Gitleaks, Trivy & \texttt{checkout@v7}, Gitleaks \texttt{v8.30.1}, Trivy \texttt{v0.36.0}, \texttt{semgrep/semgrep} & 3 tác vụ CI song song: Build + Sanitizers + Cppcheck, SAST 8 luật Lab~02, quét rò rỉ bí mật \& CVE \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Thiết kế bốn trụ cột bảo mật của hệ thống}
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.3em]
+    \item \textbf{Mã hóa phía Client (AES-256-GCM) và quản lý khóa cục bộ:} Mọi tệp ghi chú (hỗ trợ tệp văn bản và nhị phân như \texttt{.txt}, \texttt{.pdf}, \texttt{.docx}, tệp rỗng $0\text{ byte}$, giới hạn tệp gốc \texttt{MAX\_NOTE\_BYTES} $= 10\text{ MiB} = 10{,}485{,}760\text{ bytes}$) được mã hóa cục bộ bằng \textbf{AES-256-GCM} với khóa DEK $256\text{-bit}$ sinh riêng cho từng ghi chú, Nonce $96\text{-bit}$ sinh mới cho mỗi lần mã hóa từ \texttt{RAND\_bytes} và Auth Tag $128\text{-bit}$. Tệp \texttt{.enc} dùng định dạng nhị phân phẳng \texttt{[12B Nonce] || [N bytes Ciphertext] || [16B Auth Tag]} (tối thiểu $28\text{ bytes}$, tối đa \texttt{MAX\_PAYLOAD\_BYTES} $= 10{,}485{,}788\text{ bytes}$). Trên \texttt{crypto\_client} và \texttt{crypto\_tui}, DEK và khóa riêng X25519 chỉ lưu trong RAM qua \texttt{SessionManager} và tự xóa sạch khi đăng xuất/thoát; trên \texttt{crypto\_cli} (POSIX tùy chọn), khóa được lưu bền vững trong tệp kho khóa cục bộ \texttt{vault.cpp} (giới hạn $1\text{ MiB}$) mã hóa AES-256-GCM kèm AAD gồm tiêu đề $8\text{B}$ và salt $16\text{B}$. Khi chia sẻ bằng liên kết tạm thời, DEK được mã hóa Base64URL không đệm ($43$ ký tự) đặt trong URL fragment \texttt{\#key=<base64url>} để Client tự xử lý cục bộ, không bao giờ gửi lên máy chủ.
+
+    \item \textbf{Xác thực người dùng và quản lý phiên (Server Auth):} Mật khẩu người dùng (yêu cầu độ dài $12$--$1024$ ký tự; tên đăng nhập $3$--$64$ ký tự thuộc tập \texttt{[a-zA-Z0-9\_-]}) được bảo vệ hai lớp trong \texttt{auth\_service.cpp}: trước tiên trộn khóa bí mật môi trường \texttt{APP\_PASSWORD\_PEPPER} ($\ge 32\text{ bytes}$, độc lập với \texttt{APP\_JWT\_SECRET}) bằng \textbf{HMAC-SHA256} (\texttt{EVP\_Q\_mac}), sau đó băm chậm kết quả $32\text{ bytes}$ đó bằng \textbf{EVP\_PBE\_scrypt} ($N = 2^{17}$, $r = 8$, $p = 1$, giới hạn $192\text{ MiB}$) với salt ngẫu nhiên $16\text{ bytes}$ riêng từng tài khoản và đối chiếu hằng thời gian bằng \texttt{CRYPTO\_memcmp}. Khi đăng nhập tài khoản không tồn tại, máy chủ vẫn chạy \texttt{scrypt} với \texttt{dummy\_salt} $16\text{ bytes}$ để chống dò tài khoản theo thời gian; đồng thời dùng \texttt{kdf\_mutex} giới hạn số phép \texttt{scrypt} đồng thời nhằm tránh cạn kiệt RAM. Phiên đăng nhập dùng JWT ký \texttt{HS256} (danh sách trắng thuật toán, từ chối \texttt{alg: none}) chứa đủ các trường \texttt{iss} (\texttt{crypto-lab-02}), \texttt{sub} (\texttt{user\_id}), \texttt{iat}, \texttt{exp} và \texttt{jti} ngẫu nhiên $256\text{-bit}$; máy chủ chỉ lưu \texttt{jti\_hash = SHA-256(jti)} trong bảng \texttt{user\_sessions} để thu hồi ngay lập tức khi đăng xuất.
+
+    \item \textbf{Mã hóa đầu-cuối E2EE (ECDH X25519 + HKDF-SHA256):} Thay thế DH cổ điển bằng đường cong elliptic \textbf{X25519} (RFC~7748, khóa $32\text{B}$, độ an toàn $\approx 128\text{-bit}$) kết hợp \textbf{HKDF-SHA256} (RFC~5869, salt $32\text{B}$, ngữ cảnh \texttt{crypto-lab-02-e2ee}, khóa phiên $32\text{B}$). Hệ thống phân tách rõ hai nhánh:
+    \begin{itemize}[leftmargin=1.4em, itemsep=0.2em]
+        \item \textit{Nhánh A (Triển khai Live -- Envelope Encryption Ephemeral--Static qua \texttt{share\_links}):} Alice tải khóa công khai X25519 dài hạn của Bob (API yêu cầu \texttt{Bearer JWT}), sinh mới cặp khóa tạm $(eph\_sk_A, eph\_pk_A)$ và salt $32\text{B}$, dẫn xuất khóa phiên bọc DEK bằng AES-256-GCM rồi hủy sạch mọi khóa trung gian bằng \texttt{OPENSSL\_cleanse}, đạt Forward Secrecy phía người gửi mà không nhân bản tệp \texttt{.enc}.
+        \item \textit{Nhánh B (Tầng thư viện \texttt{CryptoCore} \& lược đồ dự phòng \texttt{dh\_sessions}):} Hỗ trợ đầy đủ trao đổi khóa tạm hai chiều Ephemeral--Ephemeral X25519 mã hóa trực tiếp tệp nhị phân, đã kiểm chứng bằng Unit Test trong \texttt{test\_crypto\_core.cpp}; bảng \texttt{dh\_sessions} đã sẵn sàng trong \texttt{schema.sql} nhưng chưa mở HTTP route trên máy chủ.
+    \end{itemize}
+
+    \item \textbf{Kiểm soát truy cập theo thời gian (Access Control \& Sharing):} Liên kết chia sẻ dùng \texttt{raw\_token} $256\text{-bit}$ sinh từ \texttt{RAND\_bytes}, máy chủ chỉ lưu \texttt{token\_hash = SHA-256(raw\_token)} ($64$ ký tự hex) để lộ DB cũng không khôi phục được URL đang hoạt động. Phân quyền RBAC/Ownership chỉ cho phép chủ sở hữu xem/tải/xóa/chia sẻ/thu hồi ghi chú của mình (chống IDOR). Mọi yêu cầu \texttt{GET /api/v1/shares/\{token\}} đều đi qua đúng thứ tự $5$ bước bắt buộc: (1)~tồn tại \texttt{token\_hash} (\texttt{404}) $\rightarrow$ (2)~chưa bị thu hồi \texttt{revoked\_at} (\texttt{410}) $\rightarrow$ (3)~chưa quá hạn UTC \texttt{expires\_at} (\texttt{410}) $\rightarrow$ (4)~kiểm tra JWT \& đúng người nhận nếu \texttt{require\_auth = 1} (\texttt{401}/\texttt{403}) $\rightarrow$ (5)~tiêu thụ nguyên tử \texttt{access\_count} (\texttt{410} nếu vượt \texttt{max\_access\_count}). Hệ thống hỗ trợ $3$ chế độ (\texttt{url\_public}, \texttt{url\_auth}, \texttt{e2ee\_direct}) cùng \texttt{ShareCleanupScheduler} định kỳ dọn bản ghi hết hạn/hết lượt/bị thu hồi và các phiên JWT hết hạn.
+\end{enumerate}
+
+Bảng~\ref{tab:crypto-params} tách bạch rõ thông số giữa luồng xác thực máy chủ và kho khóa cục bộ đúng như cài đặt trong mã nguồn.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Tổng hợp thông số mật mã và bảo mật của toàn hệ thống}
+\label{tab:crypto-params}
+\begin{tabularx}{\textwidth}{L{2.8cm} L{3.5cm} L{3.0cm} Y}
+\toprule
+\textbf{Thành phần} & \textbf{Thuật toán / Cơ chế} & \textbf{Kích thước / Tham số} & \textbf{Vai trò trong mã nguồn} \\
+\midrule
+Mã hóa tệp ghi chú & AES-256-GCM (AEAD) & DEK $32\text{B}$, Nonce $12\text{B}$, Tag $16\text{B}$ & Mã hóa luồng $64\text{ KiB}$ tệp gốc tới $10\text{ MiB}$, xác thực toàn vẹn trước khi ghi đĩa \\
+Xác thực mật khẩu (Server Auth) & HMAC-SHA256 (\texttt{EVP\_Q\_mac}) + \texttt{EVP\_PBE\_scrypt} & Pepper $\ge 32\text{B}$ (env), salt $16\text{B}$, $N=2^{17}, r=8, p=1$ & Trộn pepper trước khi băm chậm (\texttt{auth\_service.cpp}), dùng \texttt{dummy\_salt} \& \texttt{kdf\_mutex} \\
+Kho khóa cục bộ (POSIX Vault) & \texttt{EVP\_PBE\_scrypt} trực tiếp + AES-256-GCM & Salt $16\text{B}$, $N=2^{17}, r=8, p=1$, AAD $24\text{B}$ & Dẫn xuất khóa chủ bảo vệ khóa X25519 và DEK trong \texttt{vault.cpp} (tối đa $1\text{ MiB}$) \\
+Phiên đăng nhập & JWT \texttt{HS256} + \texttt{jti\_hash} & Secret $\ge 32\text{B}$, \texttt{jti} $256\text{-bit}$, SHA-256 $64$ hex & Chống \texttt{alg: none}, kiểm tra \texttt{iss}/\texttt{sub}/\texttt{iat}/\texttt{exp}/\texttt{jti}, thu hồi tức thì qua \texttt{user\_sessions} \\
+Trao đổi khóa E2EE & ECDH X25519 + HKDF-SHA256 & Khóa $32\text{B}$, salt $32\text{B}$, khóa phiên $32\text{B}$ & Kiểm tra chống điểm bậc thấp RFC~7748 cả hai đầu; bọc DEK $124\text{B}$ ($172\text{B}$ Base64) \\
+Mã chia sẻ \& Băm & \texttt{RAND\_bytes} + SHA-256 & Token $32\text{B}$, \texttt{token\_hash} $64$ hex & Không lưu token gốc trong DB; băm toàn vẹn \texttt{.enc} và kiểm tra đối chiếu trên Server \\
+An toàn bộ nhớ & \texttt{OPENSSL\_cleanse}, \texttt{CRYPTO\_memcmp} & Tùy bộ đệm (\texttt{SecureBytes}) & Hủy khóa chống Dead-Store Elimination và so sánh hằng thời gian \\
+\bottomrule
+\end{tabularx}
+\end{table}

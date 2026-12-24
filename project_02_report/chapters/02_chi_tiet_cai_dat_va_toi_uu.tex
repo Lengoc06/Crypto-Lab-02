@@ -1,0 +1,88 @@
+% ==============================================================================
+\section{Chi tiết cài đặt và tối ưu hóa}
+% ==============================================================================
+
+\subsection{Tối ưu mật mã luồng và lưu trữ}
+
+\textbf{1. Mã hóa tệp một lượt kết hợp băm SHA-256 (Single-Pass Streaming 64 KiB):}
+Hàm \texttt{encrypt\_file} trong \texttt{CryptoCore.cpp} khởi tạo đồng thời \texttt{EVP\_CIPHER\_CTX} (AES-256-GCM) và \texttt{EVP\_MD\_CTX} (SHA-256) theo kích thước khối cố định $64\text{ KiB}$ (\texttt{FILE\_STREAM\_CHUNK\_SIZE}). Thứ tự xử lý tách rạch ròi ba pha (Hình~\ref{fig:upload-flow}): trước vòng lặp ghi và băm $12\text{B}$ Nonce; trong vòng lặp $64\text{ KiB}$ đọc từng khối bản rõ vào \texttt{SecureBytes}, mã hóa \texttt{EVP\_EncryptUpdate}, ghi bản mã và cập nhật SHA-256 song song; sau vòng lặp trích và ghi $16\text{B}$ Auth Tag, cập nhật SHA-256, đóng tệp nguồn trước khi đổi tên nguyên tử sang \texttt{.enc} rồi mới xuất \texttt{FileEncryptionMetadata}. Cơ chế này cắt giảm \textbf{50\%} số lượt đọc tệp \texttt{.enc} từ đĩa so với phương pháp mã hóa xong mới mở lại để tính SHA-256.
+
+Để kiểm chứng hiệu quả thực tế, nhóm chạy đo thực nghiệm độc lập (trung bình $5$ lượt, biên dịch \texttt{g++ 15.1.0 -O2}, OpenSSL~\texttt{3.5.1}, CPU \texttt{AMD Ryzen 7 5700U}, Windows~11) trên các tệp nhị phân $1\text{ MiB}$, $5\text{ MiB}$ và $10\text{ MiB}$ (ngưỡng \texttt{MAX\_NOTE\_BYTES}). Kết quả tại Bảng~\ref{tab:bench-io} cho thấy mã hóa một lượt giảm thời gian xử lý từ \textbf{23,1\% đến 44,5\%} so với cách tách hai lượt, đạt thông lượng trên $330\text{ MiB/s}$ ở kích thước $5$--$10\text{ MiB}$; còn giải mã hai lượt Verify-Before-Write chỉ tốn $29{,}58\text{ ms}$ cho tệp $10\text{ MiB}$ nhờ bộ đệm trang hệ điều hành phục vụ Lượt~2.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Kết quả đo thực nghiệm thời gian và thông lượng mã hóa/giải mã tệp (trung bình 5 lượt, \texttt{-O2})}
+\label{tab:bench-io}
+\begin{tabularx}{\textwidth}{L{2.0cm} Y Y Y L{2.4cm}}
+\toprule
+\textbf{Kích thước} & \textbf{Mã hóa 1 lượt Single-Pass} & \textbf{Mã hóa + SHA-256 2 lượt} & \textbf{Giải mã 2 lượt Verify-Before-Write} & \textbf{Giảm thời gian (1 lượt vs 2 lượt)} \\
+\midrule
+$1\text{ MiB}$ & $7{,}34\text{ ms}$ ($136{,}26\text{ MiB/s}$) & $13{,}22\text{ ms}$ ($75{,}66\text{ MiB/s}$) & $11{,}30\text{ ms}$ ($88{,}47\text{ MiB/s}$) & \textbf{$-44{,}5\%$} \\
+$5\text{ MiB}$ & $14{,}52\text{ ms}$ ($344{,}29\text{ MiB/s}$) & $21{,}58\text{ ms}$ ($231{,}66\text{ MiB/s}$) & $22{,}87\text{ ms}$ ($218{,}64\text{ MiB/s}$) & \textbf{$-32{,}7\%$} \\
+$10\text{ MiB}$ & $30{,}16\text{ ms}$ ($331{,}61\text{ MiB/s}$) & $39{,}23\text{ ms}$ ($254{,}94\text{ MiB/s}$) & $29{,}58\text{ ms}$ ($338{,}05\text{ MiB/s}$) & \textbf{$-23{,}1\%$} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{diagrams/crypto_upload_flow}
+\caption{Luồng 1 --- Mã hóa tệp AES-256-GCM một lượt (Single-Pass Streaming 64~KiB) và tải lên máy chủ Zero-Knowledge.}
+\label{fig:upload-flow}
+\end{figure}
+
+\textbf{2. Giải mã hai lượt Verify-Before-Write và chống TOCTOU:}
+Hàm \texttt{decrypt\_file} (Hình~\ref{fig:download-flow}) bảo đảm tuyệt đối không một byte bản rõ chưa xác thực nào được ghi xuống đĩa: Lượt~1 kiểm tra kích thước $\ge 28\text{B}$, đọc $12\text{B}$ Nonce đầu và $16\text{B}$ Tag cuối, giải mã luồng từng khối $64\text{ KiB}$ vào \texttt{SecureBytes} trong RAM (không tạo tệp tạm), nạp Tag qua \texttt{EVP\_CTRL\_GCM\_SET\_TAG} và gọi \texttt{EVP\_DecryptFinal\_ex}. Nếu thất bại, RAM bị xóa sạch bằng \texttt{OPENSSL\_cleanse} và đĩa giữ sạch $100\%$. Khi Lượt~1 hợp lệ, Lượt~2 tua lại offset $12$, stream bản rõ ra \texttt{.tmp.<16-hex>} và xác thực lại Tag lần thứ hai để chặn TOCTOU (nếu Lượt~2 thất bại thì đóng và xóa ngay tệp tạm). Cuối cùng đóng luồng đọc đầu vào trước bước đổi tên nguyên tử, hỗ trợ an toàn ghi đè tại chỗ (\texttt{input\_path == output\_path}) trên cả Windows và Linux.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.78\textheight,keepaspectratio]{diagrams/crypto_download_flow}
+\caption{Luồng 2 --- Tải xuống và giải mã hai lượt Verify-Before-Write kết hợp xác thực lại Tag chống TOCTOU.}
+\label{fig:download-flow}
+\end{figure}
+
+\textbf{3. Tối ưu dung lượng nhờ Envelope Encryption và giải mã khóa trực tiếp vào \texttt{SecureBytes}:}
+Thay vì mã hóa lại toàn bộ tệp cho từng người nhận, kiến trúc E2EE (Hình~\ref{fig:e2ee-live}, Hình~\ref{fig:e2ee-ephemeral} và Hình~\ref{fig:payload-arch}) chỉ giữ một tệp \texttt{.enc} duy nhất và bọc khóa DEK riêng theo từng liên kết:
+\begin{itemize}[leftmargin=1.5em, itemsep=0.25em]
+    \item Với tệp gốc đạt ngưỡng tối đa \texttt{MAX\_NOTE\_BYTES} $= 10\text{ MiB} = 10{,}485{,}760\text{ bytes}$, tệp \texttt{.enc} lưu trên đĩa có kích thước đúng $10{,}485{,}788\text{ bytes}$.
+    \item Mỗi gói \texttt{WrappedDekPackage} gồm $32\text{B}$ khóa công khai tạm, $32\text{B}$ HKDF salt, $12\text{B}$ IV, $32\text{B}$ bản mã DEK và $16\text{B}$ Auth Tag --- đúng \textbf{$124\text{ bytes}$ nhị phân}, tương đương \textbf{$172\text{ bytes}$ chuỗi Base64} (ASCII) khi lưu trải trên $5$ cột \texttt{TEXT} của bảng \texttt{share\_links} ($44 + 44 + 16 + 44 + 24$).
+    \item Khi chia sẻ tệp $10\text{ MiB}$ cho $N = 10$ người nhận: sao chép/mã hóa lại toàn tệp tốn $10 \times 10{,}485{,}788 = 104{,}857{,}880\text{ bytes}$ ($\approx 100\text{ MiB}$), trong khi Envelope Encryption chỉ tốn $10{,}485{,}788 + 10 \times 172 = 10{,}487{,}508\text{ bytes}$ ($\approx 10{,}00\text{ MiB}$), \textbf{tiết kiệm $90{,}00\%$ dung lượng lưu trữ} (tổng quát tiến tới $\frac{N - 1}{N}$).
+    \item Khi giải mã khóa DEK từ \texttt{\#key=<base64url>} hoặc chuỗi Base64, cặp hàm \texttt{base64url\_decode\_secure} và \texttt{base64\_decode\_secure} tính chính xác chiều dài đầu ra để cấp phát một lần duy nhất trực tiếp vào \texttt{SecureBytes} (không qua \texttt{std::vector} thường trên heap) và xóa sạch ngay bằng \texttt{OPENSSL\_cleanse} nếu chuỗi sai định dạng.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.72\textheight,keepaspectratio]{diagrams/crypto_e2ee_live_flow}
+\caption{Nhánh~A (Triển khai Live) --- Trao đổi khóa E2EE Ephemeral--Static X25519 + HKDF-SHA256 bọc DEK qua bảng \texttt{share\_links}.}
+\label{fig:e2ee-live}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.68\textheight,keepaspectratio]{diagrams/crypto_e2ee_ephemeral_flow}
+\caption{Nhánh~B (Tầng thư viện \texttt{CryptoCore} \& lược đồ dự phòng \texttt{dh\_sessions}) --- Trao đổi khóa hai chiều Ephemeral--Ephemeral X25519 đã kiểm chứng ở Unit Test.}
+\label{fig:e2ee-ephemeral}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.65\textheight,keepaspectratio]{diagrams/crypto_payload_architecture}
+\caption{Kiến trúc gói dữ liệu \texttt{.enc}, luồng truyền Base64 qua HTTP tới kho lưu trữ UUID và SQLite, cùng ranh giới Zero-Knowledge truyền ngoài băng của \texttt{\#key=<base64url>}.}
+\label{fig:payload-arch}
+\end{figure}
+
+\subsection{Tối ưu đồng thời, toàn vẹn dữ liệu và chống tấn công phía Server \& Access Control}
+
+\begin{itemize}[leftmargin=1.5em, itemsep=0.25em]
+    \item \textbf{Chống Race Condition TOCTOU bằng cập nhật nguyên tử SQL:} Trong \texttt{SqliteShareStore}, thao tác tiêu thụ lượt xem thực hiện trọn vẹn trong giao dịch \texttt{BEGIN IMMEDIATE} với duy nhất một câu \texttt{UPDATE share\_links} tăng \texttt{access\_count} kèm điều kiện \texttt{revoked\_at IS NULL}, \texttt{expires\_at > now} và \texttt{access\_count < max\_\allowbreak access\_count}, chỉ trả bản mã khi \texttt{sqlite3\_\allowbreak changes() == 1} kết hợp ràng buộc \texttt{CHECK (access\_count <= max\_\allowbreak access\_count)}. Vì bước kiểm tra xác thực (\texttt{401}/\texttt{403}) chạy trước bước tiêu thụ, các yêu cầu trái phép không bao giờ làm hao hụt \texttt{access\_count} của người nhận hợp lệ.
+    \item \textbf{Tối ưu SQLite đa luồng và an toàn xóa:} Mọi kết nối SQLite bật đủ $5$ PRAGMA bắt buộc (\texttt{foreign\_keys = ON}, \texttt{journal\_mode = WAL}, \texttt{synchronous = NORMAL}, \texttt{busy\_timeout = 5000}, \texttt{secure\_delete = ON}) và dùng $100\%$ Prepared Statements (\texttt{sqlite3\_prepare\_v2} + \texttt{sqlite3\_bind\_*}) bọc RAII chống SQL Injection. Tiến trình nền \texttt{ShareCleanupScheduler} sử dụng \texttt{std::condition\_variable} giúp dừng ngay lập tức khi tắt máy chủ mà không cần chờ hết chu kỳ $60$ giây.
+    \item \textbf{Phòng thủ tầng ứng dụng và lưu trữ nguyên tử:} \texttt{AuthService} dùng \texttt{dummy\_salt} chống dò tài khoản và \texttt{kdf\_mutex} chống DoS bộ nhớ \texttt{scrypt}. \texttt{NoteStore} luôn đặt tên tệp bản mã theo UUIDv4 do máy chủ sinh (\texttt{\{data\_dir\}/notes/\{note\_id\}.enc}, không bao giờ ghép \texttt{original\_filename}), ghi qua giai đoạn tạm \texttt{.part} / \texttt{.deleting} kèm cơ chế phục hồi \texttt{recover\_files()} khi khởi động lại, và tự tính lại \texttt{ciphertext\_sha256} trước khi trả dữ liệu. Máy chủ dùng \texttt{LocalFileLock} (\texttt{open} với \texttt{O\_CLOEXEC | O\_NOFOLLOW} quyền \texttt{0600} + \texttt{flock} trên POSIX; \texttt{CreateFileW} + \texttt{LockFileEx} trên Windows) để chống hai tiến trình cùng mở một thư mục dữ liệu, đồng thời kiểm tra nghiêm ngặt header \texttt{Host} cục bộ và từ chối header \texttt{Origin} chống DNS rebinding/CSRF.
+\end{itemize}
+
+\subsection{Tối ưu bảo mật phía Client App (CLI / TUI)}
+
+\begin{itemize}[leftmargin=1.5em, itemsep=0.25em]
+    \item \textbf{Cách ly tuyệt đối \texttt{\#key=<base64url>}:} Bộ phân tích URL cục bộ (\texttt{CliApp::parse\_\allowbreak share\_url}) tách riêng \texttt{raw\_token} gửi lên API và giữ phần \texttt{\#key=} hoàn toàn ở bộ nhớ Client, sau đó giải mã thẳng vào \texttt{SecureBytes} bằng \texttt{base64url\_\allowbreak decode\_secure}.
+    \item \textbf{Sao chép và lưu tạm URL chia sẻ an toàn trong TUI (\texttt{TuiApp.cpp}):} Chức năng sao chép nhanh qua OSC~52 mã hóa Base64 toàn bộ chuỗi URL trước khi xuất (chặn terminal escape injection, không gọi \texttt{system}/\texttt{popen}) và xóa sạch bộ đệm Base64 ngay bằng \texttt{OPENSSL\_cleanse}. Chức năng lưu tệp tạm tạo tên tệp ngẫu nhiên $128\text{-bit}$ từ \texttt{CryptoCore::random\_bytes(16)}; trên POSIX mở tệp nguyên tử bằng \texttt{open} với cờ \texttt{O\_WRONLY | O\_CREAT | O\_EXCL} và quyền \texttt{0600} (loại bỏ cửa sổ TOCTOU quyền tệp và chống theo liên kết tượng trưng), xử lý đủ ghi từng phần/\texttt{EINTR} và đóng tay cầm tệp ở mọi nhánh; trên Windows ghi vào thư mục \texttt{\%TEMP\%} riêng người dùng. Tệp tạm được tự động ghi đè toàn bộ bằng byte \texttt{0x00} rồi xóa khỏi đĩa trước mỗi lần lưu tiếp theo cũng như khi người dùng bấm \textit{Clear}, \textit{Logout}, \textit{Quit} hoặc khi hủy đối tượng \texttt{TuiApp}.
+\end{itemize}

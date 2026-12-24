@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    actor Alice as Người gửi<br/>(Alice)
+    participant Srv as Máy chủ Zero-Knowledge<br/>(SQLite: users, share_links)
+    actor Bob as Người nhận<br/>(Bob)
+
+    Note over Alice,Bob: Nhánh A (Triển khai Live) — Envelope Encryption Ephemeral-Static X25519 qua share_links
+    Alice->>Srv: GET /api/v1/users/bob/public-key (Bearer JWT của Alice)
+    Srv-->>Alice: 200 OK (username, public_key — pk_Bob 32B Base64)
+    Alice->>Alice: Sinh (eph_sk_A, eph_pk_A) và salt 32B bằng RAND_bytes()
+    Alice->>Alice: shared_secret = X25519(eph_sk_A, pk_Bob) [≠ 0 RFC 7748]<br/>rồi gọi OPENSSL_cleanse(eph_sk_A)
+    Alice->>Alice: session_key = HKDF-SHA256(shared_secret, salt, "crypto-lab-02-e2ee")<br/>rồi gọi OPENSSL_cleanse(shared_secret)
+    Alice->>Alice: wrapped_dek = AES-256-GCM(DEK, session_key, nonce 12B)<br/>rồi gọi OPENSSL_cleanse(session_key)
+    Alice->>Srv: POST /api/v1/notes/{id}/share (Bearer JWT, recipient=bob, 5 cột E2EE)
+    Srv->>Srv: Lưu token_hash = SHA-256(raw_token),<br/>share_type='e2ee_direct', require_auth=1
+    Srv-->>Alice: 201 Created (share_id, share_token, share_url, expires_at)
+    Alice-->>Bob: Gửi share_url (KHÔNG chứa DEK hay khóa phiên)
+    Bob->>Srv: GET /api/v1/shares/{raw_token} (Bearer JWT của Bob — Eve bị chặn 403)
+    Srv-->>Bob: 200 OK (filename, encrypted_payload_b64, eph_pk_A, salt, wrapped_key iv/ct/tag)
+    Bob->>Bob: shared_secret = X25519(sk_Bob, eph_pk_A) [≠ 0 RFC 7748]<br/>session_key = HKDF-SHA256(...) rồi OPENSSL_cleanse(shared_secret)
+    Bob->>Bob: DEK = AES-256-GCM-Decrypt(wrapped_dek, session_key) → SecureBytes<br/>rồi gọi OPENSSL_cleanse(session_key)
+    Bob->>Bob: Giải mã tệp .enc bằng DEK (Verify-Before-Write)<br/>rồi gọi OPENSSL_cleanse(DEK)

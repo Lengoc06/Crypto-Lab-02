@@ -1,0 +1,17 @@
+sequenceDiagram
+    autonumber
+    actor Alice as Bên khởi tạo (Alice)
+    actor Bob as Bên phản hồi (Bob)
+
+    Note over Alice,Bob: Nhánh B (Tầng CryptoCore & lược đồ dự phòng dh_sessions — chưa mở HTTP route, đã test Unit Test)
+    Alice->>Alice: Sinh (eph_sk_A, eph_pk_A) và salt 32B (RAND_bytes)
+    Bob->>Bob: Sinh cặp khóa tạm (eph_sk_B, eph_pk_B) (EVP_PKEY_X25519)
+    Alice-->>Bob: Trao đổi eph_pk_A và salt (cột initiator_pub_b64 trong dh_sessions)
+    Bob-->>Alice: Trao đổi khóa công khai tạm eph_pk_B (cột responder_pub_b64)
+    Alice->>Alice: shared_secret = X25519(eph_sk_A, eph_pk_B) [≠ 0 RFC 7748]<br/>→ session_key = HKDF-SHA256(..., "crypto-lab-02-e2ee")
+    Bob->>Bob: shared_secret = X25519(eph_sk_B, eph_pk_A) [≠ 0 RFC 7748]<br/>→ session_key = HKDF-SHA256(..., "crypto-lab-02-e2ee")
+    Alice->>Alice: Mã hóa trực tiếp tệp nhị phân bằng session_key (encrypt_file 64 KiB)
+    Alice-->>Bob: Chuyển tệp .enc đã mã hóa trực tiếp bằng session_key
+    Bob->>Bob: Giải mã trực tiếp tệp bằng session_key (decrypt_file Verify-Before-Write)
+    Alice->>Alice: OPENSSL_cleanse(eph_sk_A, shared_secret, session_key)
+    Bob->>Bob: OPENSSL_cleanse(eph_sk_B, shared_secret, session_key)

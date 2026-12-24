@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    actor Client as Ứng dụng Client<br/>(CLI / TUI)
+    participant Core as CryptoCore<br/>(OpenSSL 3.x)
+    participant Disk as Hệ thống tệp<br/>cục bộ
+    participant Srv as Máy chủ<br/>Zero-Knowledge
+
+    Note over Client,Srv: Luồng 1 — Mã hóa tệp AES-256-GCM một lượt (Single-Pass 64 KiB) và Tải lên
+    Client->>Core: Chọn tệp gốc<br/>(.txt, .pdf, .docx, 0B – 10 MiB)
+    Core->>Core: Sinh DEK 256-bit (SecureBytes)<br/>và Nonce 96-bit bằng RAND_bytes()
+    Core->>Disk: Mở tệp nguồn (binary)<br/>và tệp tạm .tmp.{16-hex}
+    Core->>Core: Khởi tạo EVP_CIPHER_CTX (AES-256-GCM)<br/>và EVP_MD_CTX (SHA-256)
+    Core->>Disk: Ghi 12B Nonce vào đầu tệp tạm<br/>và cập nhật SHA-256
+    loop Đọc từng khối 64 KiB (FILE_STREAM_CHUNK_SIZE)
+        Disk-->>Core: Đọc khối plaintext vào SecureBytes
+        Core->>Core: EVP_EncryptUpdate tạo ciphertext
+        Core->>Disk: Ghi ciphertext vào .tmp<br/>và cập nhật SHA-256 song song
+        Core->>Core: Hủy đệm plaintext (OPENSSL_cleanse)
+    end
+    Core->>Core: EVP_EncryptFinal_ex và<br/>EVP_CTRL_GCM_GET_TAG trích 16B Tag
+    Core->>Disk: Ghi 16B Auth Tag vào cuối .tmp<br/>và cập nhật SHA-256
+    Core->>Disk: Flush .tmp, đóng tệp nguồn,<br/>đổi tên nguyên tử .tmp sang .enc
+    Core-->>Client: Trả FileEncryptionMetadata<br/>(iv_b64, auth_tag_b64, sha256, size)
+    Client->>Client: Mã hóa Base64 tệp .enc<br/>(giữ DEK tại SessionManager / Vault)
+    Client->>Srv: POST /api/v1/notes (Bearer JWT)<br/>JSON encrypted_payload_b64 và metadata
+    Srv->>Srv: Giải mã Base64, unpack Nonce/Tag,<br/>tính lại SHA-256, ghi nguyên tử<br/>{data_dir}/notes/{note_id}.enc
+    Srv-->>Client: 201 Created (note_id UUIDv4)

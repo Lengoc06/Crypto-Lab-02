@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    actor Client as Ứng dụng Client<br/>(CLI / TUI)
+    participant Core as CryptoCore<br/>(OpenSSL 3.x)
+    participant Disk as Hệ thống tệp<br/>cục bộ
+    participant Srv as Máy chủ<br/>Zero-Knowledge
+
+    Note over Client,Srv: Luồng 2 — Tải xuống và Giải mã 2 lượt Verify-Before-Write (chống TOCTOU)
+    Client->>Srv: GET /api/v1/notes/{id} (Bearer JWT) hoặc /api/v1/shares/{token}
+    Srv-->>Client: 200 OK (filename, encrypted_payload_b64, gói E2EE nếu có)
+    Client->>Disk: Giải mã Base64 lưu ra tệp .enc tạm (binary)
+    Client->>Core: Gọi decrypt_file(enc_path, out_path, DEK, aad)
+    Core->>Disk: Kiểm tra kích thước ≥ 28B, đọc 12B Nonce đầu và 16B Tag cuối
+    Note over Core,Disk: Lượt 1 — Xác thực thuần trong RAM (KHÔNG tạo tệp tạm trên đĩa)
+    loop Tua offset 12, đọc từng khối 64 KiB ciphertext
+        Disk-->>Core: Khối ciphertext (64 KiB)
+        Core->>Core: EVP_DecryptUpdate vào SecureBytes
+    end
+    Core->>Core: Nạp 16B Tag (EVP_CTRL_GCM_SET_TAG) và EVP_DecryptFinal_ex == 1?
+    alt Lượt 1 thất bại (sai khóa, sửa 1 bit hoặc sai AAD)
+        Core-->>Client: OPENSSL_cleanse() RAM và trả false (đĩa sạch, 0 byte rác)
+    else Lượt 1 hợp lệ
+        Note over Core,Disk: Lượt 2 — Stream ra .tmp.{16-hex} và xác thực lại Tag chống TOCTOU
+        Core->>Disk: Tạo tệp tạm .tmp.{16-hex} (binary) và tua lại offset 12
+        loop Stream từng khối 64 KiB ciphertext
+            Disk-->>Core: Khối ciphertext (64 KiB)
+            Core->>Disk: EVP_DecryptUpdate và ghi plaintext vào .tmp
+        end
+        Core->>Core: Nạp lại 16B Tag và kiểm tra lại EVP_DecryptFinal_ex == 1?
+        alt Lượt 2 thất bại (phát hiện TOCTOU)
+            Core->>Disk: Đóng và xóa ngay .tmp.{16-hex}
+            Core-->>Client: OPENSSL_cleanse() RAM và trả false (không ghi đè đích)
+        else Lượt 2 hợp lệ
+            Core->>Disk: Flush .tmp, đóng tệp nguồn (input == output), đổi tên sang out_path
+            Core-->>Client: OPENSSL_cleanse() mọi đệm tạm và trả true (nguyên vẹn 100%)
+        end
+    end
