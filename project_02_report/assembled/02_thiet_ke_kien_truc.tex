@@ -208,7 +208,7 @@ Mỗi bảng có khóa chính \texttt{id} (UUIDv4). Ràng buộc duy nhất áp 
 \subsection{Xác thực người dùng (\texttt{scrypt}), JWT HS256 và thu hồi phiên}
 \label{sec:lab02-server-auth}
 
-Khi đăng ký, Client gửi tên tài khoản (3--64 ký tự ASCII chữ, số, gạch dưới hoặc gạch nối), mật khẩu (12--1024 byte) và khóa công khai X25519 hợp lệ. Mật khẩu được bảo vệ theo ba bước: (1)~sinh \texttt{salt} ngẫu nhiên 16~byte riêng từng tài khoản; (2)~trộn \texttt{APP\_PASSWORD\_PEPPER} ($\ge 32$~byte từ biến môi trường) qua \textbf{HMAC-SHA256}; và (3)~dẫn xuất bằng \textbf{\texttt{scrypt}} ($N=2^{17}$, $r=8$, $p=1$) của OpenSSL~\cite{rfc7914,owasp_scrypt}. Hai biến bí mật \texttt{APP\_PASSWORD\_PEPPER} và \texttt{APP\_JWT\_SECRET} phải khác nhau và dài tối thiểu 32~byte.
+Khi đăng ký, Client gửi tên tài khoản (3--64 ký tự ASCII chữ, số, gạch dưới hoặc gạch nối), mật khẩu (12--1024 byte) và khóa công khai X25519 hợp lệ. Mật khẩu được bảo vệ theo ba bước: (1)~sinh \texttt{salt} ngẫu nhiên 16~byte riêng từng tài khoản; (2)~trộn \texttt{APP\_PASSWORD\_PEPPER} ($\ge 32$~byte từ biến môi trường) qua \textbf{HMAC-SHA256}; và (3)~dẫn xuất bằng \textbf{\texttt{scrypt}} ($N=2^{17}$, $r=8$, $p=1$) của OpenSSL~\cite{owasp_scrypt,rfc7914}. Hai biến bí mật \texttt{APP\_PASSWORD\_PEPPER} và \texttt{APP\_JWT\_SECRET} phải khác nhau và dài tối thiểu 32~byte.
 
 Khi đăng nhập thành công (đối chiếu bằng phép so sánh thời gian hằng), Server cấp \textbf{JWT ký HS256} thời hạn 3600~giây chứa các trường \texttt{iss}, \texttt{sub}, \texttt{jti}, \texttt{iat} và \texttt{exp}, đồng thời chỉ lưu bản băm \textbf{SHA-256(\texttt{jti})} trong bảng \texttt{user\_sessions}. Hình~\ref{fig:lab02-auth-sequence} minh họa trình tự đăng nhập và truy cập API được bảo vệ.
 
@@ -289,7 +289,7 @@ Phân hệ \textbf{Access Control \& Sharing Engine} (\texttt{crypto\_lab02::acc
 \begin{table}[H]
 \centering
 \footnotesize
-\caption{Phân lớp kiến trúc phân hệ Kiểm soát Truy cập và Chia sẻ.}
+\caption{Phân lớp kiến trúc phân hệ Kiểm soát Truy cập và Chia sẻ}
 \label{tab:ac-architecture}
 \renewcommand{\arraystretch}{1.18}
 \begin{tabularx}{\textwidth}{L{2.7cm} L{4.6cm} Y}
@@ -316,7 +316,7 @@ Bảng~\ref{tab:rbac-matrix} tổng hợp ma trận phân quyền đối với b
 \begin{table}[H]
 \centering
 \footnotesize
-\caption{Ma trận phân quyền (RBAC / Ownership) đối với ghi chú và liên kết chia sẻ.}
+\caption{Ma trận phân quyền (RBAC / Ownership) đối với ghi chú và liên kết chia sẻ}
 \label{tab:rbac-matrix}
 \renewcommand{\arraystretch}{1.18}
 \begin{tabularx}{\textwidth}{L{2.8cm} C{2.3cm} C{2.3cm} C{2.4cm} Y}
@@ -343,7 +343,7 @@ Mỗi liên kết được cấp một chuỗi \texttt{raw\_token} dài 32~byte 
 \begin{figure}[H]
   \centering
   \includegraphics[width=\textwidth]{flow_create_share.png}
-  \caption{Sơ đồ tuần tự luồng tạo URL chia sẻ tạm thời hoặc chia sẻ E2EE.}
+  \caption{Sơ đồ tuần tự luồng tạo URL chia sẻ tạm thời hoặc chia sẻ E2EE}
   \label{fig:create-share}
 \end{figure}
 
@@ -352,7 +352,7 @@ Khi nhận yêu cầu \texttt{GET /api/v1/\allowbreak shares/\allowbreak\{raw\_t
 \begin{figure}[p]
   \centering
   \includegraphics[width=0.96\textwidth,height=0.88\textheight,keepaspectratio]{flow_access_verification.png}
-  \caption{Sơ đồ quy trình xác thực 5 bước bắt buộc khi truy cập liên kết chia sẻ.}
+  \caption{Sơ đồ quy trình xác thực 5 bước bắt buộc khi truy cập liên kết chia sẻ}
   \label{fig:access-verify}
 \end{figure}
 
@@ -361,7 +361,7 @@ Hình~\ref{fig:revoke-cleanup} mô tả ba cơ chế thu hồi, xóa liên tần
 \begin{figure}[H]
   \centering
   \includegraphics[width=0.95\textwidth]{flow_revoke_cleanup.png}
-  \caption[Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ.]{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ (callback \texttt{note\_ids\_to\_delete} đã kiểm thử ở tầng module; trên \texttt{crypto\_app} hiện tại lịch nền 60~giây dùng để dọn \texttt{user\_sessions} hết hạn, chưa nối xóa tệp \texttt{.enc} --- xem Mục~6.2).}
+  \caption[Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ]{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp nền định kỳ (callback \texttt{note\_ids\_to\_delete} đã kiểm thử ở tầng module; trên \texttt{crypto\_app} hiện tại lịch nền 60~giây dùng để dọn \texttt{user\_sessions} hết hạn, chưa nối xóa tệp \texttt{.enc} --- xem Mục~6.2)}
   \label{fig:revoke-cleanup}
 \end{figure}
 

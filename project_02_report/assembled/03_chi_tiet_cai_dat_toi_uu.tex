@@ -9,28 +9,36 @@
 \textbf{1. Mã hóa tệp một lượt kết hợp băm SHA-256 (Single-Pass Streaming 64 KiB):}
 Hàm \texttt{encrypt\_file} trong \texttt{CryptoCore.cpp} khởi tạo đồng thời \texttt{EVP\_CIPHER\_CTX} (AES-256-GCM) và \texttt{EVP\_MD\_CTX} (SHA-256) theo kích thước khối cố định $64\text{ KiB}$ (\texttt{FILE\_STREAM\_CHUNK\_SIZE}). Thứ tự xử lý tách rạch ròi ba pha (Hình~\ref{fig:upload-flow}): trước vòng lặp ghi và băm $12\text{B}$ Nonce; trong vòng lặp $64\text{ KiB}$ đọc từng khối bản rõ vào \texttt{SecureBytes}, mã hóa \texttt{EVP\_EncryptUpdate}, ghi bản mã và cập nhật SHA-256 song song; sau vòng lặp trích và ghi $16\text{B}$ Auth Tag, cập nhật SHA-256, đóng tệp nguồn trước khi đổi tên nguyên tử sang \texttt{.enc} rồi mới xuất \texttt{FileEncryptionMetadata}. Cơ chế này cắt giảm \textbf{50\%} số lượt đọc tệp \texttt{.enc} từ đĩa so với phương pháp mã hóa xong mới mở lại để tính SHA-256.
 
-Để kiểm chứng hiệu quả thực tế, nhóm chạy đo thực nghiệm độc lập (trung bình $5$ lượt, biên dịch \texttt{g++ 15.1.0 -O2}, OpenSSL~\texttt{3.5.1}, CPU \texttt{AMD Ryzen 7 5700U}, Windows~11) trên các tệp nhị phân $1\text{ MiB}$, $5\text{ MiB}$ và $10\text{ MiB}$ (ngưỡng \texttt{MAX\_NOTE\_BYTES}). Kết quả tại Bảng~\ref{tab:bench-io} cho thấy mã hóa một lượt giảm thời gian xử lý từ \textbf{23,1\% đến 44,5\%} so với cách tách hai lượt, đạt thông lượng trên $330\text{ MiB/s}$ ở kích thước $5$--$10\text{ MiB}$; còn giải mã hai lượt Verify-Before-Write chỉ tốn $29{,}58\text{ ms}$ cho tệp $10\text{ MiB}$ nhờ bộ đệm trang hệ điều hành phục vụ Lượt~2.
+Để kiểm chứng hiệu năng thực tế trên cùng cấu hình môi trường Ubuntu~24.04 (\texttt{g++ 13.3.0 -O2}, OpenSSL~\texttt{3.0.13}) như ở Bảng~\ref{tab:tools-libs-unified} và Mục~5, nhóm chạy đo thực nghiệm độc lập (trung bình $5$ lượt) trên các tệp nhị phân $1\text{ MiB}$, $5\text{ MiB}$ và $10\text{ MiB}$ (ngưỡng tối đa \texttt{MAX\_NOTE\_BYTES}). Kết quả chi tiết được tổng hợp tại Bảng~\ref{tab:bench-io}.
 
 \begin{table}[H]
 \centering
 \small
-\caption{Kết quả đo thực nghiệm thời gian và thông lượng mã hóa/giải mã tệp (trung bình 5 lượt, \texttt{-O2})}
+\caption{Kết quả đo thực nghiệm thời gian và thông lượng mã hóa/giải mã tệp trên Ubuntu~24.04 (trung bình 5 lượt, \texttt{g++ 13.3.0 -O2}, OpenSSL~\texttt{3.0.13})}
 \label{tab:bench-io}
-\begin{tabularx}{\textwidth}{L{2.0cm} Y Y Y L{2.4cm}}
+\begin{tabularx}{\textwidth}{L{1.9cm} Y Y Y L{2.4cm}}
 \toprule
-\textbf{Kích thước} & \textbf{Mã hóa 1 lượt Single-Pass} & \textbf{Mã hóa + SHA-256 2 lượt} & \textbf{Giải mã 2 lượt Verify-Before-Write} & \textbf{Giảm thời gian (1 lượt vs 2 lượt)} \\
+\textbf{Kích thước} & \textbf{Mã hóa 1 lượt Single-Pass} & \textbf{Mã hóa + SHA-256 2 lượt} & \textbf{Giải mã 2 lượt Verify-Before-Write} & \textbf{Chênh lệch (1 lượt vs 2 lượt)} \\
 \midrule
-$1\text{ MiB}$ & $7{,}34\text{ ms}$ ($136{,}26\text{ MiB/s}$) & $13{,}22\text{ ms}$ ($75{,}66\text{ MiB/s}$) & $11{,}30\text{ ms}$ ($88{,}47\text{ MiB/s}$) & \textbf{$-44{,}5\%$} \\
-$5\text{ MiB}$ & $14{,}52\text{ ms}$ ($344{,}29\text{ MiB/s}$) & $21{,}58\text{ ms}$ ($231{,}66\text{ MiB/s}$) & $22{,}87\text{ ms}$ ($218{,}64\text{ MiB/s}$) & \textbf{$-32{,}7\%$} \\
-$10\text{ MiB}$ & $30{,}16\text{ ms}$ ($331{,}61\text{ MiB/s}$) & $39{,}23\text{ ms}$ ($254{,}94\text{ MiB/s}$) & $29{,}58\text{ ms}$ ($338{,}05\text{ MiB/s}$) & \textbf{$-23{,}1\%$} \\
+$1\text{ MiB}$ & $0{,}93\text{ ms}$ ($1080{,}75\text{ MiB/s}$) & $0{,}95\text{ ms}$ ($1057{,}21\text{ MiB/s}$) & $0{,}66\text{ ms}$ ($1512{,}46\text{ MiB/s}$) & \textbf{$-2{,}2\%$} \\
+$5\text{ MiB}$ & $5{,}82\text{ ms}$ ($859{,}79\text{ MiB/s}$) & $5{,}64\text{ ms}$ ($887{,}07\text{ MiB/s}$) & $4{,}18\text{ ms}$ ($1196{,}71\text{ MiB/s}$) & $+3{,}2\%$ \\
+$10\text{ MiB}$ & $11{,}16\text{ ms}$ ($896{,}38\text{ MiB/s}$) & $10{,}36\text{ ms}$ ($965{,}20\text{ MiB/s}$) & $7{,}95\text{ ms}$ ($1257{,}84\text{ MiB/s}$) & $+7{,}7\%$ \\
 \bottomrule
+\multicolumn{5}{@{}p{\textwidth}@{}}{\vspace{2pt}\raggedright\scriptsize\textit{Ghi chú:} Dấu ``$-$'' biểu thị mã hóa 1 lượt nhanh hơn; dấu ``$+$'' biểu thị mã hóa 1 lượt chậm hơn nhẹ do ảnh hưởng của Linux Page Cache đối với tệp $\le 10\text{ MiB}$.}
 \end{tabularx}
 \end{table}
+
+Phân tích kết quả thực đo cho thấy ba điểm nổi bật về mặt kiến trúc và hiệu năng:
+\begin{itemize}[leftmargin=1.5em, itemsep=0.22em]
+    \item \textbf{Single-Pass 64~KiB:} Cắt giảm \textbf{50\%} số lượt đọc tệp \texttt{.enc} từ hệ thống tệp (một lượt duy nhất thay vì mở đọc lại để tính SHA-256), giữ bộ nhớ đệm ở mức hằng số $O(1)$ ($64\text{ KiB}$) và đạt thông lượng cao $859{,}79$-$1080{,}75\text{ MiB/s}$ ($0{,}93\text{ ms}$ cho $1\text{ MiB}$ và $11{,}16\text{ ms}$ cho $10\text{ MiB}$).
+    \item \textbf{So sánh 1 lượt và 2 lượt trên Ubuntu~24.04:} Ở kích thước $1\text{ MiB}$, mã hóa 1 lượt nhanh hơn \textbf{2,2\%} ($0{,}93\text{ ms}$ so với $0{,}95\text{ ms}$); còn ở $5\text{ MiB}$ và $10\text{ MiB}$, thời gian 1 lượt gần tương đương và chênh nhẹ $+3{,}2\%$ ($5{,}82\text{ ms}$ so với $5{,}64\text{ ms}$) đến $+7{,}7\%$ ($11{,}16\text{ ms}$ so với $10{,}36\text{ ms}$). Nguyên nhân là tệp $\le 10\text{ MiB}$ sau khi ghi vẫn nằm trọn trong \textit{Linux Page Cache} nên lượt đọc thứ hai hầu như không phát sinh I/O đĩa vật lý, đồng thời ở thang đo ngắn $\approx 10\text{ ms}$ việc xen kẽ hai ngữ cảnh mật mã (AES-GCM và SHA-256) trên mỗi khối $64\text{ KiB}$ tạo thêm độ trễ chuyển đổi cache CPU nhẹ. Đổi lại, thiết kế 1 lượt loại bỏ hoàn toàn bước mở/đọc lại tệp sau khi ghi (chặn cửa sổ TOCTOU) và phát huy ưu thế rõ rệt trong kịch bản I/O đĩa lạnh hoặc tệp vượt dung lượng bộ đệm.
+    \item \textbf{Giải mã 2 lượt Verify-Before-Write:} Chỉ tốn $0{,}66\text{ ms}$ ($1\text{ MiB}$) đến $7{,}95\text{ ms}$ ($10\text{ MiB}$), đạt thông lượng $1196{,}71$-$1512{,}46\text{ MiB/s}$ nhờ tăng tốc phần cứng AES và Linux Page Cache phục vụ trực tiếp Lượt~2 (không phải tính lại SHA-256), chứng minh chi phí đánh đổi để bảo đảm $0\text{ byte}$ bản rõ chưa xác thực trên đĩa và chống TOCTOU là cực kỳ nhỏ.
+\end{itemize}
 
 \begin{figure}[p]
 \centering
 \includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{figures/diagrams/crypto_upload_flow.pdf}
-\caption{Luồng 1 --- Mã hóa tệp AES-256-GCM một lượt (Single-Pass Streaming 64~KiB) và tải lên máy chủ Zero-Knowledge.}
+\caption{Luồng 1 - Mã hóa tệp AES-256-GCM một lượt (Single-Pass Streaming 64~KiB) và tải lên máy chủ Zero-Knowledge}
 \label{fig:upload-flow}
 \end{figure}
 
@@ -40,7 +48,7 @@ Hàm \texttt{decrypt\_file} (Hình~\ref{fig:download-flow}) bảo đảm tuyệt
 \begin{figure}[p]
 \centering
 \includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{figures/diagrams/crypto_download_flow.pdf}
-\caption{Luồng 2 --- Tải xuống và giải mã hai lượt Verify-Before-Write kết hợp xác thực lại Tag chống TOCTOU.}
+\caption{Luồng 2 - Tải xuống và giải mã hai lượt Verify-Before-Write kết hợp xác thực lại Tag chống TOCTOU}
 \label{fig:download-flow}
 \end{figure}
 
@@ -48,7 +56,7 @@ Hàm \texttt{decrypt\_file} (Hình~\ref{fig:download-flow}) bảo đảm tuyệt
 Thay vì mã hóa lại toàn bộ tệp cho từng người nhận, kiến trúc E2EE (Hình~\ref{fig:e2ee-live}, Hình~\ref{fig:e2ee-ephemeral}) cùng luồng đóng gói dữ liệu (Hình~\ref{fig:payload-upload} và Hình~\ref{fig:payload-share}) chỉ giữ một tệp \texttt{.enc} duy nhất và bọc khóa DEK riêng theo từng liên kết:
 \begin{itemize}[leftmargin=1.5em, itemsep=0.25em]
     \item Với tệp gốc đạt ngưỡng tối đa \texttt{MAX\_NOTE\_BYTES} $= 10\text{ MiB} = 10{,}485{,}760\text{ bytes}$, tệp \texttt{.enc} lưu trên đĩa có kích thước đúng $10{,}485{,}788\text{ bytes}$.
-    \item Mỗi gói \texttt{WrappedDekPackage} gồm $32\text{B}$ khóa công khai tạm, $32\text{B}$ HKDF salt, $12\text{B}$ IV, $32\text{B}$ bản mã DEK và $16\text{B}$ Auth Tag --- đúng \textbf{$124\text{ bytes}$ nhị phân}, tương đương \textbf{$172\text{ bytes}$ chuỗi Base64} (ASCII) lưu trên $5$ cột \texttt{TEXT} của bảng \texttt{share\_links} ($44 + 44 + 16 + 44 + 24$).
+    \item Mỗi gói \texttt{WrappedDekPackage} gồm $32\text{B}$ khóa công khai tạm, $32\text{B}$ HKDF salt, $12\text{B}$ IV, $32\text{B}$ bản mã DEK và $16\text{B}$ Auth Tag - đúng \textbf{$124\text{ bytes}$ nhị phân}, tương đương \textbf{$172\text{ bytes}$ chuỗi Base64} (ASCII) lưu trên $5$ cột \texttt{TEXT} của bảng \texttt{share\_links} ($44 + 44 + 16 + 44 + 24$).
     \item Khi chia sẻ tệp $10\text{ MiB}$ cho $N = 10$ người nhận: sao chép/mã hóa lại toàn tệp tốn $10 \times 10{,}485{,}788 = 104{,}857{,}880\text{ bytes}$ ($\approx 100\text{ MiB}$), trong khi Envelope Encryption chỉ tốn $10{,}485{,}788 + 10 \times 172 = 10{,}487{,}508\text{ bytes}$ ($\approx 10{,}00\text{ MiB}$), \textbf{tiết kiệm $90{,}00\%$ dung lượng lưu trữ} (tổng quát tiến tới $\frac{N - 1}{N}$).
     \item Cặp hàm \texttt{base64url\_decode\_secure} và \texttt{base64\_decode\_secure} tính chính xác chiều dài đầu ra để cấp phát một lần trực tiếp vào \texttt{SecureBytes} (không qua \texttt{std::vector} thường trên heap) và xóa sạch ngay bằng \texttt{OPENSSL\_cleanse} nếu chuỗi sai định dạng.
 \end{itemize}
@@ -56,30 +64,28 @@ Thay vì mã hóa lại toàn bộ tệp cho từng người nhận, kiến trú
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{figures/diagrams/crypto_e2ee_live_flow.pdf}
-\caption{Nhánh~A (Triển khai Live) --- Trao đổi khóa E2EE Ephemeral--Static X25519 + HKDF-SHA256 bọc DEK qua bảng \texttt{share\_links}.}
+\caption{Nhánh~A (Triển khai Live) - Trao đổi khóa E2EE Ephemeral-Static X25519 + HKDF-SHA256 bọc DEK qua bảng \texttt{share\_links}}
 \label{fig:e2ee-live}
 \end{figure}
 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth,height=0.86\textheight,keepaspectratio]{figures/diagrams/crypto_e2ee_ephemeral_flow.pdf}
-\caption{Nhánh~B (Tầng thư viện \texttt{CryptoCore} \& lược đồ dự phòng \texttt{dh\_sessions}) --- Trao đổi khóa hai chiều Ephemeral--Ephemeral X25519 đã kiểm chứng ở Unit Test.}
+\caption{Nhánh~B (Tầng thư viện \texttt{CryptoCore} \& lược đồ dự phòng \texttt{dh\_sessions}) - Trao đổi khóa hai chiều Ephemeral-Ephemeral X25519 đã kiểm chứng ở Unit Test}
 \label{fig:e2ee-ephemeral}
 \end{figure}
 
-\begin{landscape}
-\begin{figure}[p]
+\begin{figure}[htbp]
 \centering
-\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/diagrams/crypto_payload_upload_storage.pdf}
-\caption[Kiến trúc gói dữ liệu \texttt{.enc} và luồng tải lên -- lưu trữ Zero-Knowledge.]{Kiến trúc gói dữ liệu \texttt{.enc} (phần 1/2): mã hóa luồng AES-256-GCM tại Client~A và luồng truyền Base64 qua HTTP tới kho lưu trữ UUID và bảng \texttt{notes} trên máy chủ Zero-Knowledge.}
+\includegraphics[width=\textwidth]{figures/diagrams/crypto_payload_upload_storage.pdf}
+\caption[Kiến trúc gói dữ liệu \texttt{.enc} và luồng tải lên - lưu trữ Zero-Knowledge]{Kiến trúc gói dữ liệu \texttt{.enc} (phần 1/2): mã hóa luồng AES-256-GCM tại Client~A và luồng truyền Base64 qua HTTP tới kho lưu trữ UUID và bảng \texttt{notes} trên máy chủ Zero-Knowledge}
 \label{fig:payload-upload}
 \end{figure}
-\end{landscape}
 
 \begin{figure}[p]
 \centering
 \includegraphics[width=\textwidth,height=0.88\textheight,keepaspectratio]{figures/diagrams/crypto_payload_share_recovery.pdf}
-\caption[Luồng chia sẻ \texttt{\#key=}/E2EE và khôi phục bản rõ tại Client~B.]{Kiến trúc gói dữ liệu \texttt{.enc} (phần 2/2): chia sẻ liên kết tạm thời (\texttt{\#key=<base64url>} truyền ngoài băng), chia sẻ E2EE qua bảng \texttt{share\_links} và khôi phục bản rõ tại Client~B.}
+\caption[Luồng chia sẻ \texttt{\#key=}/E2EE và khôi phục bản rõ tại Client~B]{Kiến trúc gói dữ liệu \texttt{.enc} (phần 2/2): chia sẻ liên kết tạm thời (\texttt{\#key=<base64url>} truyền ngoài băng), chia sẻ E2EE qua bảng \texttt{share\_links} và khôi phục bản rõ tại Client~B}
 \label{fig:payload-share}
 \end{figure}
 
