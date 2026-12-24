@@ -1,0 +1,25 @@
+% ==============================================================================
+% Mục 6: Đề xuất cải tiến trong tương lai (gộp duy nhất từ chapters/05, Kiên & Giang)
+% ==============================================================================
+
+\section{Đề xuất Cải tiến trong Tương lai}
+
+Dựa trên nền tảng kỹ thuật hiện tại và giới hạn của cấu hình thực nghiệm cục bộ, nhóm tổng hợp hai nhóm nâng cấp trọng tâm không trùng lặp cho các phiên bản mở rộng:
+
+\subsection{Mảng Mật mã và Bảo vệ dữ liệu}
+\begin{enumerate}[leftmargin=1.6em, itemsep=0.22em]
+    \item \textbf{Mã hóa siêu dữ liệu tên tệp và loại MIME:} Dẫn xuất khóa con từ DEK qua HKDF-SHA256 để mã hóa luôn \texttt{original\_filename} và \texttt{mime\_type} tại Client, mở rộng tính chất \textit{Zero-Knowledge} sang cả lớp siêu dữ liệu.
+    \item \textbf{Sao lưu và đồng bộ khóa riêng X25519 / DEK đa thiết bị:} Tích hợp mô hình kho khóa mã hóa (\texttt{vault.cpp} dùng AES-256-GCM + \texttt{scrypt}) trực tiếp vào \texttt{crypto\_client} và \texttt{crypto\_tui}, kèm sao lưu bản mã kho khóa lên máy chủ (\textit{Zero-Knowledge Key Backup}) giúp đăng nhập nhiều thiết bị không mất khóa.
+    \item \textbf{Mã hóa AEAD phân khối (\textit{Chunked AEAD / STREAM}) cho tệp cỡ gigabyte:} Chia tệp lớn thành các khối độc lập có bộ đếm Nonce tăng dần và cờ khối cuối, cho phép giải mã xác thực một lượt duy nhất mà không phải đọc đĩa hai lần như tệp vừa và nhỏ.
+    \item \textbf{Lộ trình lai mật mã hậu lượng tử (\textit{Hybrid Post-Quantum Key Exchange}):} Kết hợp \textbf{X25519 + ML-KEM-768} (NIST FIPS~203~\cite{nist_fips203} trên OpenSSL~3.5+) trộn qua HKDF-SHA256 nhằm chống kịch bản thu thập trước --- giải mã sau trên máy tính lượng tử.
+\end{enumerate}
+
+\subsection{Mảng Hệ thống, Mạng và Kiểm soát truy cập}
+\begin{enumerate}[leftmargin=1.6em, itemsep=0.22em]
+    \item \textbf{Giới hạn tần suất (\textit{Rate Limiting}) và đo tải xác thực:} Bổ sung cơ chế trượt cửa sổ (\textit{sliding window}) hoặc \textit{token bucket} trên các endpoint đăng nhập và mở liên kết chia sẻ để chống vét cạn mật khẩu và tấn công làm cạn CPU/RAM \texttt{scrypt}; đồng thời đo tải thực tế (thời gian chờ và mức dùng bộ nhớ theo số yêu cầu đồng thời) để tinh chỉnh cấu hình \texttt{scrypt} và chính sách tiếp nhận yêu cầu.
+    \item \textbf{Bật TLS/HTTPS mặc định kèm quản trị bí mật và chứng chỉ:} Triển khai \texttt{httplib::SSLServer} mặc định khi vận hành ngoài \texttt{localhost}, hỗ trợ xoay vòng chứng chỉ TLS, ghim chứng chỉ (\textit{certificate pinning}) phía Client và quản lý bí mật triển khai tập trung.
+    \item \textbf{Hoàn thiện nhật ký kiểm toán chuỗi băm, xóa tệp đồng bộ và API cho \texttt{dh\_sessions}:} Nối trực tiếp danh sách \texttt{note\_ids\_to\_delete} từ \texttt{ShareCleanupScheduler} tới tác vụ xóa an toàn tệp \texttt{.enc} trên đĩa; kích hoạt ghi sự kiện bảo mật vào bảng \texttt{audit\_logs} theo cấu trúc chuỗi băm nối tiếp (\textit{hash-chained log}) chống chỉnh sửa; và bổ sung endpoint REST cho bảng \texttt{dh\_sessions} nhằm hỗ trợ trao đổi khóa Ephemeral--Ephemeral hai chiều trực tiếp qua mạng.
+    \item \textbf{Mật khẩu phụ cho liên kết công khai (\textit{Passphrase-Protected Shares}):} Cho phép người gửi đặt thêm mã PIN/mật khẩu phụ (dẫn xuất khóa bọc DEK qua \texttt{Argon2id} tại Client) cho liên kết \texttt{url\_public}, giảm rủi ro khi đường dẫn \texttt{\#key=} bị lộ qua lịch sử trình duyệt hoặc ứng dụng nhắn tin.
+    \item \textbf{Mở rộng ngang (PostgreSQL + Redis), thu hồi thời gian thực và chính sách nâng cao:} Nhờ giao diện trừu tượng \texttt{IShareStore}, nâng cấp tầng lưu trữ từ SQLite đơn nút sang PostgreSQL hoặc Redis (TTL gốc + Lua script nguyên tử) để chịu tải đa nút; bổ sung kênh thông báo thu hồi tức thì qua WebSocket/SSE, giới hạn dải IP (\textit{CIDR allowlist}), khung giờ truy cập, chế độ chỉ xem có thủy vân động (\textit{watermark}) và thu hồi hàng loạt theo từng người nhận.
+\end{enumerate}
+

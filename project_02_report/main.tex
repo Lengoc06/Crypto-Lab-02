@@ -2,6 +2,7 @@
 % BIỂU MẪU BÁO CÁO VÀ BÀI TẬP KHOA CÔNG NGHỆ THÔNG TIN - ĐH KHTN (ĐHQG-HCM)
 % Biên dịch bằng: XeLaTeX hoặc LuaLaTeX
 % ==============================================================================
+\RequirePackage{fix-cm}
 \documentclass[12pt,a4paper]{article}
 \usepackage{scrextend}
 \changefontsizes{13pt}
@@ -12,7 +13,19 @@
 \renewcommand{\_}{\OldUnderscore\allowbreak}
 \usepackage{microtype}
 \usepackage{float}
+\usepackage{enumitem}
+\usepackage{ragged2e}
+\usepackage{xltabular}
+\usepackage{pdflscape}
+\usepackage{needspace}
 \emergencystretch=3em
+
+% Các kiểu cột bảng dùng chung khi ghép phần báo cáo từ các thành viên
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\graphicspath{{figures/}{figures/diagrams/}{originals/kien/kien_access_control/figures/}}
 
 % ==============================================================================
 % KHAI BÁO THÔNG TIN BÀI TẬP / ĐỒ ÁN
@@ -55,8 +68,14 @@
     \pagenumbering{roman}
     \tableofcontents
     \newpage
-    % \listoffigures % Bỏ comment nếu bài viết có nhiều hình ảnh
-    % \listoftables  % Bỏ comment nếu bài viết có nhiều bảng biểu
+    \phantomsection
+    \addcontentsline{toc}{section}{Danh mục hình ảnh}
+    \listoffigures
+    \newpage
+    \phantomsection
+    \addcontentsline{toc}{section}{Danh mục bảng biểu}
+    \listoftables
+    \newpage
     
     % Bắt đầu nội dung chính: Bật Header chuẩn và đánh số trang Ả Rập
     \pagestyle{fancy}
@@ -71,14 +90,21 @@
 % ==============================================================================
 % CÁC CHƯƠNG MỤC NỘI DUNG (SECTIONS)
 % ==============================================================================
-\input{sections/01_overview_and_client}
-\input{sections/05_testing_summary}
+\input{assembled/01_tong_quan}
+\input{assembled/02_thiet_ke_kien_truc}
+\input{assembled/03_chi_tiet_cai_dat_toi_uu}
+\input{assembled/04_thach_thuc_giai_phap}
+\input{assembled/05_kiem_thu}
+\input{assembled/06_cai_tien_tuong_lai}
 
 % ==============================================================================
 % TÀI LIỆU THAM KHẢO (BIBLIOGRAPHY)
 % ==============================================================================
-% \newpage
-% \bibliographystyle{plain}
-% \bibliography{references}
+\newpage
+\phantomsection
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+\renewcommand{\refname}{Tài liệu tham khảo}
+\bibliographystyle{plain}
+\bibliography{references}
 
 \end{document}
