@@ -1,0 +1,118 @@
+% ==============================================================================
+% Phần 1: Tổng quan Ứng dụng và Phân hệ Client App (Lê Trần Nguyên Ngọc)
+% Lưu ý: Tương thích XeLaTeX + fit_hcmus.sty; tuyệt đối KHÔNG chèn mã nguồn.
+% ==============================================================================
+
+\section{Tổng quan Hệ thống và Phân hệ Client App}
+
+\textbf{Crypto-Lab-02} là ứng dụng chia sẻ ghi chú bảo mật đa người dùng được xây dựng bằng ngôn ngữ \textbf{C++17}, vận hành theo mô hình \textit{Zero-Knowledge Server} kết hợp trao đổi khóa đầu-cuối (\textit{End-to-End Encryption} -- E2EE). Mọi tệp ghi chú nhị phân (giới hạn tệp gốc 10~MiB) đều được mã hóa hoàn toàn phía Client trước khi gửi lên máy chủ; máy chủ chỉ lắng nghe cục bộ trên \texttt{127.0.0.1}, lưu trữ bản mã (\textit{ciphertext}) kèm siêu dữ liệu kiểm tra và thực thi chính sách kiểm soát truy cập mà không bao giờ tiếp cận bản rõ hay khóa giải mã dữ liệu (\textbf{DEK}).
+
+% ------------------------------------------------------------------------------
+\subsection{Tổng quan ứng dụng và các chức năng chính}
+
+Ứng dụng cung cấp đầy đủ luồng nghiệp vụ chia sẻ ghi chú an toàn từ phía người dùng đầu cuối:
+\begin{enumerate}
+    \item \textbf{Quản lý tài khoản và phiên làm việc:} Đăng ký tài khoản kèm cặp khóa \textbf{X25519} dài hạn, đăng nhập nhận token phiên \textbf{JWT}, và đăng xuất thu hồi phiên tức thì.
+    \item \textbf{Quản lý ghi chú mã hóa phía Client:} Tải lên tệp nhị phân bất kỳ (được mã hóa bằng \textbf{AES-256-GCM} với DEK riêng cho từng ghi chú), liệt kê ghi chú cá nhân, tải xuống giải mã an toàn tại Client và xóa ghi chú (tự động xóa kèm các liên kết chia sẻ liên quan).
+    \item \textbf{Chia sẻ liên kết tạm thời (\texttt{\#key=}):} Tạo URL chia sẻ giới hạn thời gian (TTL), giới hạn số lượt xem và tùy chọn yêu cầu đăng nhập; khóa giải mã DEK được đặt hoàn toàn trong phần phân mảnh URL (\texttt{\#key=<base64url>}) và không gửi lên máy chủ.
+    \item \textbf{Chia sẻ đầu-cuối E2EE:} Chia sẻ trực tiếp cho một tài khoản cụ thể bằng cặp khóa tạm thời X25519 kết hợp HKDF-SHA256 để bọc khóa DEK, đảm bảo chỉ đúng người nhận giải mã được nội dung.
+    \item \textbf{Thu hồi liên kết trước hạn:} Hủy hiệu lực liên kết chia sẻ tức thì; liên kết cũng tự động hết hạn ngay tại mốc UTC (trả mã \texttt{410 Gone} khi còn bản ghi và \texttt{404 Not Found} sau khi tác vụ nền dọn dẹp).
+    \item \textbf{Đa giao diện Client:} Hỗ trợ giao diện dòng lệnh đa nền tảng (\texttt{crypto\_client}), giao diện đầu cuối tương tác (\texttt{crypto\_tui} dựa trên FTXUI) có cả chế độ chạy thử độc lập (\texttt{--mock}) lẫn kết nối máy chủ thật, cùng công cụ kho khóa cục bộ tùy chọn trên Linux/macOS (\texttt{crypto\_cli}).
+\end{enumerate}
+
+% ------------------------------------------------------------------------------
+\subsection{Kiến trúc tầng Client}
+
+Phân hệ Client (\texttt{crypto\_lab02::client}) được tách lớp rõ ràng thành lớp cấu hình, quản lý phiên trong RAM, lớp giao tiếp HTTP API và hai lớp giao diện người dùng (CLI/TUI), dùng chung thư viện \texttt{crypto\_core} trên cả Linux, macOS và Windows. Bảng~\ref{tab:client-arch} tổng hợp kiến trúc và cơ chế bảo vệ dữ liệu nhạy cảm của từng thành phần.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Kiến trúc và cơ chế bảo vệ của các thành phần trong tầng Client}
+\label{tab:client-arch}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{3.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Thành phần} & \textbf{Tệp tiêu đề} & \textbf{Vai trò chính và cơ chế bảo vệ} \\
+\midrule
+\texttt{ClientConfig} & \texttt{ClientConfig.hpp} & Lưu cấu hình địa chỉ máy chủ (\texttt{server\_host}, mặc định \texttt{127.0.0.1}), cổng (\texttt{server\_port}, mặc định \texttt{8080}) và cờ chế độ chạy độc lập (\texttt{mock\_mode}). \\
+\texttt{SessionManager} & \texttt{SessionManager.hpp} & Quản lý phiên hoạt động \textbf{chỉ trong RAM}, không ghi khóa hay token xuống đĩa hoặc luồng xuất chuẩn. Lưu tên đăng nhập, chuỗi JWT, khóa công khai X25519, khóa bí mật X25519 và bản đồ DEK theo từng \texttt{note\_id} bằng kiểu \texttt{SecureBytes}; cấm sao chép và tự động xóa trắng bộ nhớ khi gọi \texttt{clear()} hoặc khi hủy đối tượng. \\
+\texttt{ApiClient} & \texttt{ApiClient.hpp} & Bao đóng toàn bộ lời gọi REST API (\texttt{/api/v1/*}) qua \texttt{cpp-httplib}, đính kèm tiêu đề xác thực \texttt{Bearer JWT} và chuẩn hóa phản hồi JSON thành \texttt{ApiResult}. Đồng thời tích hợp bộ lưu trữ giả lập nội bộ (\texttt{--mock}) để kiểm thử và chạy thử toàn bộ luồng mà không cần khởi chạy máy chủ. \\
+\texttt{CliApp} & \texttt{CliApp.hpp} & Giao diện dòng lệnh đa nền tảng (\texttt{crypto\_client}) với menu chưa/đã đăng nhập, hàm đọc mật khẩu ẩn ký tự (\texttt{read\_password\_masked}) và hàm \texttt{parse\_share\_url} tách riêng token đường dẫn với khóa giải mã sau dấu \texttt{\#}. \\
+\texttt{TuiApp} & \texttt{TuiApp.hpp} & Giao diện đầu cuối tương tác (\texttt{crypto\_tui}) xây dựng trên \textbf{FTXUI v5.0.0}, gồm màn hình chưa đăng nhập, bảng điều khiển 3 tab (\textit{My Notes}, \textit{Upload Note}, \textit{Open Share Link}), hộp kết quả chia sẻ và cơ chế tự xóa bộ đệm nhạy cảm khi đăng xuất hoặc thoát. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Tách khóa \texttt{\#key=} cục bộ và ẩn mật khẩu}
+
+Khi tạo liên kết chia sẻ tạm thời không dùng E2EE, Client mã hóa khóa DEK sang chuỗi Base64URL không đệm và ghép vào phần phân mảnh \texttt{\#key=<base64url>}. Khi mở liên kết ở cả \texttt{CliApp} lẫn \texttt{TuiApp}, hàm \texttt{parse\_share\_url} phân tách URL thành hai phần độc lập: \texttt{token} (dùng để gửi yêu cầu HTTP lấy bản mã từ máy chủ) và \texttt{key\_b64url} (được giải mã trực tiếp vào vùng nhớ bảo mật \texttt{SecureBytes} ngay tại Client). Theo chuẩn HTTP, phần sau dấu \texttt{\#} không bao giờ được truyền tới máy chủ. Ở tầng nhập liệu, \texttt{CliApp} ẩn ký tự khi nhập mật khẩu, còn \texttt{TuiApp} thay thế toàn bộ ký tự mật khẩu bằng dấu \texttt{*} khi hiển thị (kể cả khi đang đặt con trỏ).
+
+\subsubsection{Cải tiến nhập liệu, điều hướng và bảo vệ URL trong \texttt{TuiApp}}
+
+Các bản cập nhật gần nhất trên giao diện \texttt{crypto\_tui} bổ sung bốn lớp gia cố trải nghiệm và an toàn đầu cuối:
+\begin{itemize}
+    \item \textbf{Bộ lọc nhập liệu theo ngữ cảnh (chống lỗi gõ Telex/IME):} \texttt{TuiApp} sử dụng thành phần nhập một dòng tùy chỉnh (\texttt{SingleLineInputBase}) hỗ trợ di chuyển con trỏ đúng theo ký tự UTF-8 và 5 chế độ lọc (\texttt{InputFilter}): chỉ nhận ký tự ASCII định danh (\texttt{[a-zA-Z0-9\_-]}) cho tên đăng nhập, ASCII in được cho mật khẩu, chỉ chữ số cho TTL và số lượt xem, ASCII không khoảng trắng cho URL chia sẻ, và cho phép UTF-8/khoảng trắng (từ chối ký tự điều khiển) đối với đường dẫn tệp. Hàm \texttt{normalize\_path\_input} cũng tự động gỡ cặp dấu nháy đơn hoặc nháy kép bao quanh khi người dùng dán đường dẫn tệp.
+    \item \textbf{Điều hướng focus rõ ràng:} Hệ thống quản lý thứ tự focus tường minh bằng \texttt{Tab} / \texttt{Shift+Tab} xuyên suốt thanh điều hướng bên trái, danh sách ghi chú, các ô nhập, công tắc chế độ chia sẻ và các nút thao tác trên từng tab, hạn chế kẹt con trỏ khi thao tác hoàn toàn bằng bàn phím.
+    \item \textbf{Sao chép URL an toàn qua OSC~52:} Trong hộp kết quả chia sẻ, nút \textit{Copy URL} mã hóa liên kết hiện hành sang Base64, phát chuỗi thoát thiết bị đầu cuối \textbf{OSC~52} để đưa thẳng vào clipboard hệ thống mà không ghi ra đĩa, rồi lập tức xóa trắng bộ đệm Base64 trung gian trong RAM.
+    \item \textbf{Bảo vệ tệp URL tạm (quyền \texttt{0600} + ghi đè xóa):} Trong trường hợp thiết bị đầu cuối chặn OSC~52, nút \textit{Save URL to File} tạo tệp tạm có tên ngẫu nhiên sinh từ 16~byte CSPRNG mã hóa Base64URL trong thư mục tạm của hệ thống. Trên POSIX (Linux/macOS), tệp được tạo nguyên tử với cờ độc quyền và quyền \textbf{\texttt{0600}} (chỉ chủ sở hữu có quyền đọc/ghi), đồng thời bộ đệm chuỗi nội dung bị xóa trắng ngay sau khi ghi. Khi người dùng bấm đóng hộp chia sẻ, đăng xuất, thoát chương trình hoặc khi hủy đối tượng \texttt{TuiApp}, hàm \texttt{wipe\_and\_remove\_saved\_share\_url\_file} sẽ ghi đè toàn bộ nội dung tệp bằng các khối byte~0 (4096~byte mỗi lượt) trước khi xóa tệp khỏi đĩa.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/tui_login.png}
+\caption{Màn hình đăng nhập \texttt{crypto\_tui} khi kết nối trực tiếp máy chủ \texttt{crypto\_app} (\texttt{127.0.0.1:8080})}
+\label{fig:tui-live-login}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/tui_notes_upload.png}
+\caption{Bảng điều khiển \textit{My Notes} sau khi tải lên và mã hóa tệp \texttt{input.txt} (\texttt{DEK ready})}
+\label{fig:tui-live-notes}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/tui_share_result.png}
+\caption{Hộp kết quả chia sẻ liên kết công khai tạm thời với khóa giải mã cục bộ \texttt{\#key=}}
+\label{fig:tui-live-share-public}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/tui_share_result2.png}
+\caption{Hộp kết quả chia sẻ E2EE cho \texttt{Bob} và trạng thái sao chép URL qua OSC~52}
+\label{fig:tui-live-share-e2ee}
+\end{figure}
+
+% ------------------------------------------------------------------------------
+\subsection{Hướng dẫn biên dịch và khởi chạy}
+
+Theo \texttt{CMakeLists.txt} và \texttt{README.md} hiện tại, dự án biên dịch theo chuẩn \textbf{C++17} với \textbf{CMake $\ge$ 3.16} và hỗ trợ ba nền tảng Ubuntu/Debian, macOS (Homebrew) và Windows (MSYS2 UCRT64) sau khi cài đặt \texttt{cmake}, \texttt{g++}, \texttt{OpenSSL} và \texttt{SQLite3}. Các phụ thuộc giao diện và mạng (\texttt{nlohmann/json v3.12.0}, \texttt{cpp-httplib v0.69.0}, \texttt{jwt-cpp v0.7.2} và \texttt{FTXUI v5.0.0}) được cấu hình tự động qua \texttt{FetchContent}. Khi chỉ cần biên dịch nhanh phần máy chủ hoặc CLI mà không dựng giao diện TUI, có thể truyền cờ \texttt{-DBUILD\_TUI=OFF} lúc cấu hình CMake.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Các tệp thực thi chính sinh ra từ \texttt{CMakeLists.txt} và cách khởi chạy}
+\label{tab:client-executables}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm} >{\raggedright\arraybackslash}p{2.8cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Tệp thực thi} & \textbf{Nền tảng} & \textbf{Chế độ khởi chạy chính} \\
+\midrule
+\texttt{crypto\_app} & Đa nền tảng & Máy chủ HTTP trên \texttt{127.0.0.1}; cần hai biến môi trường độc lập \texttt{APP\_PASSWORD\_PEPPER} (giữ cố định theo cơ sở dữ liệu) và \texttt{APP\_JWT\_SECRET} ($\ge$ 32~byte), nhận tham số thư mục dữ liệu (ví dụ \texttt{lab-data}) và cổng (ví dụ \texttt{8080}). \\
+\texttt{crypto\_tui} & Đa nền tảng (tắt được bằng \texttt{-DBUILD\_TUI=OFF}) & Giao diện đầu cuối FTXUI; hỗ trợ \texttt{--mock} (chạy độc lập không cần máy chủ) hoặc \texttt{--host 127.0.0.1 --port 8080} (kết nối máy chủ thật). \\
+\texttt{crypto\_client} & Đa nền tảng & Giao diện dòng lệnh; hỗ trợ hai chế độ \texttt{--mock} và \texttt{--host 127.0.0.1 --port 8080} tương tự \texttt{crypto\_tui}. \\
+\texttt{crypto\_cli} & Linux / macOS (tùy chọn POSIX) & Công cụ kho khóa cục bộ trên đĩa; nhận đường dẫn tệp kho khóa (ví dụ \texttt{alice.vault}, \texttt{bob.vault}) và số cổng máy chủ. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Các phím tắt điều khiển chính trong \texttt{crypto\_tui}:}
+\begin{itemize}
+    \item \texttt{Tab} / \texttt{Shift+Tab} hoặc phím mũi tên \texttt{$\uparrow$} / \texttt{$\downarrow$}: Di chuyển focus giữa các tab, ô nhập liệu và nút bấm.
+    \item \texttt{Enter}: Chuyển sang ô tiếp theo, xác nhận giá trị hoặc kích hoạt nút đang chọn.
+    \item \texttt{F1}--\texttt{F3}: Chuyển nhanh giữa các tab / panel chức năng.
+    \item \texttt{Esc}: Đưa focus trở lại menu điều hướng hoặc hủy thao tác hiện tại.
+    \item \texttt{Ctrl+Q} / \texttt{F10} (hoặc chọn nút \textit{Quit}): Thoát an toàn, tự động xóa sạch token, khóa phiên và tệp URL tạm khỏi RAM và đĩa.
+\end{itemize}
+
