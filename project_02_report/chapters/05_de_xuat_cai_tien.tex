@@ -1,0 +1,21 @@
+% ==============================================================================
+\section{Đề xuất cải tiến trong tương lai}
+% ==============================================================================
+
+Dựa trên nền tảng kỹ thuật hiện tại, nhóm đề xuất hai nhóm nâng cấp trọng tâm cho các phiên bản mở rộng:
+
+\subsection{Mảng Mật mã và Bảo vệ dữ liệu}
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.18em]
+    \item \textbf{Mã hóa siêu dữ liệu tên tệp và loại MIME:} Dẫn xuất khóa con từ DEK qua HKDF-SHA256 để mã hóa luôn \texttt{original\_filename} và \texttt{mime\_type} tại Client, mở rộng Zero-Knowledge sang cả lớp siêu dữ liệu.
+    \item \textbf{Sao lưu và đồng bộ khóa riêng X25519 / DEK đa thiết bị:} Tích hợp mô hình kho khóa mã hóa (\texttt{vault.cpp} dùng AES-256-GCM + \texttt{scrypt}) vào cả \texttt{crypto\_client} và \texttt{crypto\_tui}, kèm sao lưu bản mã lên máy chủ (\textit{Zero-Knowledge Key Backup}) giúp đăng nhập nhiều thiết bị không mất khóa.
+    \item \textbf{Mã hóa AEAD phân khối (Chunked AEAD / STREAM) cho tệp cỡ gigabyte:} Chia tệp lớn thành các khối độc lập có bộ đếm Nonce tăng dần và cờ khối cuối, cho phép giải mã xác thực một lượt duy nhất mà không phải đọc đĩa hai lần như tệp vừa và nhỏ.
+    \item \textbf{Lộ trình lai mật mã hậu lượng tử (\textit{Hybrid Post-Quantum Key Exchange}):} Kết hợp \textbf{X25519 + ML-KEM-768} (NIST FIPS~203 trên OpenSSL~3.5+) trộn qua HKDF-SHA256 nhằm chống kịch bản thu thập trước --- giải mã sau trên máy tính lượng tử.
+\end{enumerate}
+
+\subsection{Mảng Hệ thống, Mạng và Kiểm soát truy cập}
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.18em]
+    \item \textbf{Giới hạn tần suất (Rate Limiting) theo IP và Token:} Bổ sung cơ chế trượt cửa sổ (\textit{sliding window}) hoặc \textit{token bucket} trên các endpoint đăng nhập và mở liên kết chia sẻ để phòng chống vét cạn mật khẩu và tấn công làm cạn kiệt CPU/RAM \texttt{scrypt}.
+    \item \textbf{Bật TLS/HTTPS mặc định kèm quản trị chứng chỉ:} Triển khai \texttt{httplib::\allowbreak SSLServer} mặc định cho triển khai ngoài \texttt{localhost}, hỗ trợ xoay vòng chứng chỉ TLS và ghim chứng chỉ (\textit{certificate pinning}) phía Client.
+    \item \textbf{Hoàn thiện nhật ký kiểm toán chống giả mạo và HTTP API cho \texttt{dh\_sessions}:} Kích hoạt ghi sự kiện bảo mật vào bảng \texttt{audit\_logs} theo cấu trúc chuỗi băm (\textit{hash-chained logs}) chống chỉnh sửa, đồng thời bổ sung các endpoint REST cho bảng \texttt{dh\_sessions} để hỗ trợ trao đổi khóa Ephemeral--Ephemeral hai chiều trực tiếp qua mạng.
+    \item \textbf{Mật khẩu phụ cho liên kết công khai và mở rộng đa nút:} Cho phép đặt thêm mã PIN/mật khẩu phụ (dẫn xuất qua KDF) cho các liên kết \texttt{url\_public}, và nâng cấp tầng lưu trữ từ SQLite đơn nút sang PostgreSQL + Redis khi cần mở rộng tải lớn đa máy chủ.
+\end{enumerate}

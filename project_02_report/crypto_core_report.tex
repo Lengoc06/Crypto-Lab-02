@@ -1,0 +1,71 @@
+% !TEX program = xelatex
+% Báo cáo kỹ thuật toàn hệ thống — Đồ án Crypto-Lab-02 (C++17 / OpenSSL 3.x / SQLite3)
+% File chính ghép 5 chương tách rời trong thư mục chapters/ — biên dịch độc lập bằng XeLaTeX.
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{geometry}
+\geometry{a4paper, margin=2.5cm}
+
+\usepackage{fontspec}
+\IfFontExistsTF{Liberation Serif}{
+    \setmainfont{Liberation Serif}
+}{
+    \IfFontExistsTF{DejaVu Serif}{
+        \setmainfont{DejaVu Serif}
+    }{
+        \setmainfont{Latin Modern Roman}
+    }
+}
+\IfFontExistsTF{Liberation Mono}{
+    \setmonofont[Scale=0.87]{Liberation Mono}
+}{
+    \IfFontExistsTF{DejaVu Sans Mono}{
+        \setmonofont[Scale=0.85]{DejaVu Sans Mono}
+    }{}
+}
+
+\usepackage{setspace}
+\setstretch{1.22}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{ragged2e}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[colorlinks=true, linkcolor=blue!60!black, urlcolor=blue!60!black]{hyperref}
+
+\emergencystretch=2em
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+
+\begin{document}
+
+% Tiêu đề gọn kiểu tài liệu Docs (không tạo trang bìa)
+{\Large\bfseries Báo cáo kỹ thuật toàn hệ thống --- Đồ án Crypto-Lab-02\par}
+\vspace{0.25em}
+{\small\textcolor{black!75}{\textbf{Nhóm 4 thành viên:} Trịnh Minh Ngọc (24127209 --- Crypto Core), Sử Trường Giang (24127005 --- Server, Auth, DB \& CI), Nguyễn Trung Kiên (24127068 --- Access Control \& Sharing), Lê Trần Nguyên Ngọc (24127090 --- Client CLI/TUI \& Lead Tích hợp)}\par}
+{\small\textcolor{black!75}{\textbf{Đơn vị:} Bộ môn Công nghệ Tri thức --- Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM \textbar{} \textbf{Biên soạn:} Trịnh Minh Ngọc}\par}
+\vspace{0.4em}
+\noindent\rule{\linewidth}{0.5pt}
+\vspace{0.8em}
+
+% === BEGIN REPORT CONTENT (Ghep tung chuong tu thu muc chapters/) ===
+\input{chapters/01_kien_truc_bao_mat_va_cong_nghe}
+\input{chapters/02_chi_tiet_cai_dat_va_toi_uu}
+\input{chapters/03_thach_thuc_va_giai_phap}
+\input{chapters/04_kiem_thu_toan_he_thong}
+\input{chapters/05_de_xuat_cai_tien}
+% === END REPORT CONTENT ===
+
+\end{document}

@@ -1,0 +1,181 @@
+% Phần của Sử Trường Giang (24127005). Nạp bằng \input từ báo cáo chính.
+% Tương thích XeLaTeX và fit_hcmus.sty, dùng các môi trường LaTeX chuẩn.
+\section{Kiến trúc máy chủ và lưu trữ dữ liệu}
+\label{sec:lab02-server-architecture}
+
+Đồ án sử dụng mô hình Client--Server để lưu trữ và chia sẻ tệp ghi chú đã mã hóa. Client xử lý nội dung gốc và giữ khóa giải mã. Server quản lý tài khoản, phiên đăng nhập và quyền truy cập, đồng thời lưu bản mã cùng siêu dữ liệu cần thiết để tìm và trả đúng tệp cho người dùng.
+
+\subsection{Mô hình Client--Server}
+
+Trong cấu hình thực nghiệm, Client và Server chạy trên cùng một máy. Server lắng nghe tại địa chỉ \texttt{127.0.0.1}, với cổng mặc định là 8080. Hai phía trao đổi yêu cầu qua HTTP. Các API trả dữ liệu theo định dạng JSON và sử dụng mã trạng thái HTTP để thông báo kết quả xử lý. Hình~\ref{fig:lab02-server-components} mô tả cách các thành phần được tổ chức ở phía Server.
+
+\begin{figure}[htbp]
+    \centering
+    \setlength{\unitlength}{0.85mm}
+    \small
+    \begin{picture}(150,76)
+        \put(43,65){\framebox(64,11){\textbf{Client}}}
+        \put(75,65){\vector(0,-1){7}}
+        \put(79,61){\makebox(0,0)[l]{HTTP / JSON}}
+        \put(43,47){\framebox(64,11){\textbf{Bộ định tuyến REST API}}}
+        \put(75,47){\line(0,-1){4}}
+        \put(24,43){\line(1,0){102}}
+        \put(24,43){\vector(0,-1){7}}
+        \put(75,43){\vector(0,-1){7}}
+        \put(126,43){\vector(0,-1){7}}
+        \put(1,23){\framebox(46,13){\shortstack{\textbf{Xác thực}\\Tài khoản và phiên}}}
+        \put(52,23){\framebox(46,13){\shortstack{\textbf{Ghi chú}\\Quản lý tệp mã hóa}}}
+        \put(103,23){\framebox(46,13){\shortstack{\textbf{Chia sẻ}\\Kiểm soát truy cập}}}
+        \put(24,23){\vector(0,-1){9}}
+        \put(75,23){\vector(0,-1){9}}
+        \put(126,23){\vector(0,-1){9}}
+        \put(1,0){\framebox(148,14){\shortstack{\textbf{Tầng lưu trữ}\\SQLite lưu bản ghi, thư mục dữ liệu lưu tệp mã hóa}}}
+    \end{picture}
+    \caption{Kiến trúc Client--Server và các thành phần phía máy chủ}
+    \label{fig:lab02-server-components}
+\end{figure}
+
+\begin{itemize}
+    \item \textbf{Xác thực và quản lý phiên.} Tiếp nhận đăng ký, kiểm tra thông tin đăng nhập, cấp và xác thực token phiên. Thành phần này xác định danh tính người gọi trước khi API xử lý các thao tác cần đăng nhập.
+    \item \textbf{Quản lý ghi chú.} Tiếp nhận tệp đã mã hóa, trả danh sách ghi chú của tài khoản, cung cấp bản mã khi tải xuống và xử lý yêu cầu xóa của chủ sở hữu.
+    \item \textbf{Tích hợp kiểm soát truy cập.} Server chuyển yêu cầu chia sẻ cho phân hệ tương ứng. Phân hệ này áp dụng chính sách của liên kết trước khi Server trả bản mã cho người nhận.
+\end{itemize}
+
+Trong luồng tải lên, Client gửi tên tệp và gói đã mã hóa. Server xác thực phiên, kiểm tra kích thước và cấu trúc gói, sau đó sinh mã định danh ghi chú và lưu dữ liệu. Khi chủ sở hữu tải xuống, Server kiểm tra lại phiên và quyền sở hữu rồi trả bản mã. Client thực hiện bước xác thực mật mã và giải mã. Tên tệp gốc và thời điểm tạo ghi chú vẫn là siêu dữ liệu mà Server có thể đọc.
+
+\subsubsection{Phạm vi giao tiếp và ranh giới dữ liệu}
+
+Máy chủ lắng nghe trên địa chỉ loopback, vì vậy phạm vi thực nghiệm là các tiến trình trên cùng một máy. Trước khi định tuyến, Server kiểm tra rằng yêu cầu có đúng một tiêu đề \texttt{Host} mang tên localhost hoặc địa chỉ loopback hợp lệ, và từ chối yêu cầu có tiêu đề \texttt{Origin}. Các phản hồi do bộ xử lý này đi qua được đặt chỉ thị \texttt{Cache-Control: no-store}. Đây là cấu hình phục vụ Client dòng lệnh tại chỗ. Phần truyền tải của bản chạy này sử dụng HTTP trên loopback, còn phần mã hóa nội dung ghi chú diễn ra tại Client.
+
+Gói ghi chú đưa qua API gồm dữ liệu mã hóa AES-GCM, nonce và thẻ xác thực, được biểu diễn bằng Base64 để truyền qua JSON. Base64 chỉ biểu diễn dữ liệu nhị phân dưới dạng văn bản. Server có thể lấy lại các byte của gói để lưu và gửi đi, còn Client thực hiện bước giải mã bằng khóa của ghi chú. Với chia sẻ đầu cuối, Server lưu thêm khóa ghi chú đã được bọc cùng dữ liệu công khai để người nhận mở khóa ở Client. Mật khẩu tài khoản và token đăng nhập thuộc luồng xác thực riêng.
+
+\subsubsection{Các nhóm API của máy chủ}
+
+Các đường dẫn trong Bảng~\ref{tab:lab02-server-endpoints} dùng chung tiền tố \texttt{/api/v1}. Ký hiệu \textit{id} chỉ mã ghi chú, còn \textit{token} chỉ mã của liên kết tạm thời. Token liên kết và JWT đăng nhập phục vụ hai mục đích khác nhau.
+
+\begin{table}[!htb]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Các nhóm API và điều kiện truy cập phía máy chủ}
+    \label{tab:lab02-server-endpoints}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.34\linewidth}>{\raggedright\arraybackslash}p{.23\linewidth}>{\raggedright\arraybackslash}p{.36\linewidth}@{}}
+        \hline
+        \textbf{Đường dẫn và phương thức} & \textbf{Điều kiện} & \textbf{Kết quả khi thành công} \\
+        \hline
+        \texttt{POST /auth/register} & Dữ liệu đăng ký hợp lệ. & 201, tạo tài khoản và lưu khóa công khai. \\
+        \texttt{POST /auth/login} & Thông tin đăng nhập hợp lệ. & 200, trả JWT và thời hạn. \\
+        \texttt{POST /auth/logout} & Phiên còn hiệu lực. & 204, đánh dấu phiên đã thu hồi. \\
+        \texttt{GET /users/\{name\}/\allowbreak public-key} & Phiên còn hiệu lực. & 200, trả khóa công khai của tài khoản đích. \\
+        \texttt{POST /notes}, \texttt{GET /notes} & Phiên còn hiệu lực. & 201, tạo ghi chú hoặc 200, trả danh sách của tài khoản. \\
+        \texttt{GET /notes/\{id\}}, \texttt{DELETE /notes/\{id\}} & Phiên của chủ ghi chú. & 200, trả gói mã hóa hoặc 204, xóa ghi chú. \\
+        \texttt{POST /notes/\{id\}/share} & Phiên của chủ ghi chú. & 201, trả thông tin của liên kết mới. \\
+        \texttt{GET /shares/\{token\}}, \texttt{DELETE /shares/\{token\}} & Theo chính sách liên kết khi mở. Chủ liên kết thực hiện thu hồi. & 200, trả gói mã hóa hoặc 204, thu hồi liên kết. \\
+        \hline
+    \end{tabular}
+\end{table}
+
+Server kiểm tra loại nội dung và kiểu dữ liệu JSON trước khi sử dụng trường đầu vào. Mã 400 biểu thị dữ liệu sai định dạng hoặc không hợp lệ, còn 415 áp dụng khi loại nội dung của yêu cầu JSON không được hỗ trợ. Sau khi xác thực, Server phân biệt trường hợp tài khoản thiếu quyền thực hiện thao tác (403) với trường hợp tài nguyên cần tìm không tồn tại (404). Lỗi xử lý nội bộ trả phản hồi 500 tổng quát cho Client.
+
+\subsection{Tổ chức dữ liệu và lưu trữ tệp}
+
+Server lưu các bản ghi quan hệ trong cơ sở dữ liệu SQLite và lưu gói mã hóa dưới dạng tệp riêng. Bảng~\ref{tab:lab02-server-storage} liệt kê các nhóm dữ liệu trực tiếp tham gia vào luồng ghi chú và chia sẻ.
+
+\begin{table}[!htb]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Phân bố dữ liệu phía máy chủ}
+    \label{tab:lab02-server-storage}
+    \begin{tabular}{@{}p{.24\linewidth}p{.70\linewidth}@{}}
+        \hline
+        \textbf{Nơi lưu} & \textbf{Dữ liệu và vai trò} \\
+        \hline
+        \texttt{users} & Tên tài khoản, giá trị dẫn xuất từ mật khẩu, salt và khóa công khai X25519 của người dùng. \\
+        \texttt{user\_sessions} & Tài khoản của phiên, bản băm mã định danh JWT, thời điểm cấp, hết hạn và thu hồi. \\
+        \texttt{notes} & Chủ sở hữu, tên tệp gốc, kích thước gói, tên tệp lưu và thông tin kiểm tra gói mã hóa. \\
+        \texttt{share\_links} & Liên kết tới ghi chú, thông tin người nhận và các điều kiện truy cập. Với chia sẻ đầu cuối, bảng còn lưu dữ liệu cần để người nhận mở khóa ghi chú ở Client. \\
+        Thư mục \texttt{notes} & Tệp \texttt{.enc} mang tên theo mã định danh do Server sinh. \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsubsection{Quan hệ giữa các bảng}
+
+Hình~\ref{fig:lab02-server-erd} trình bày bốn bảng trực tiếp phục vụ phiên đăng nhập, ghi chú và chia sẻ. Mỗi bảng có khóa chính là mã định danh \texttt{id}. Các đường nối biểu diễn quan hệ từ bản ghi được tham chiếu tới bảng chứa khóa ngoại.
+
+\begin{figure}[htbp]
+    \centering
+    \setlength{\unitlength}{0.88mm}
+    \small
+    \begin{picture}(156,74)
+        \put(1,55){\framebox(59,18){\shortstack{\textbf{\texttt{users}}\\Tài khoản}}}
+        \put(96,55){\framebox(59,18){\shortstack{\textbf{\texttt{user\_sessions}}\\Phiên đăng nhập}}}
+        \put(1,1){\framebox(59,18){\shortstack{\textbf{\texttt{notes}}\\Ghi chú}}}
+        \put(96,1){\framebox(59,18){\shortstack{\textbf{\texttt{share\_links}}\\Liên kết chia sẻ}}}
+        \put(60,66){\vector(1,0){36}}
+        \put(78,69){\makebox(0,0)[b]{\footnotesize \texttt{user\_id}}}
+        \put(30,55){\vector(0,-1){36}}
+        \put(33,37){\makebox(0,0)[l]{\footnotesize \texttt{owner\_id}}}
+        \put(60,10){\vector(1,0){36}}
+        \put(78,13){\makebox(0,0)[b]{\footnotesize \texttt{note\_id}}}
+        \put(60,58){\line(1,0){17}}
+        \put(77,58){\line(0,-1){27}}
+        \put(77,31){\line(1,0){49}}
+        \put(126,31){\vector(0,-1){12}}
+        \put(117,35){\makebox(0,0)[b]{\footnotesize \shortstack{\texttt{created\_by}\\\texttt{recipient\_user\_id}}}}
+    \end{picture}
+    \caption{Sơ đồ thực thể liên kết rút gọn của dữ liệu phía máy chủ}
+    \label{fig:lab02-server-erd}
+\end{figure}
+
+Một tài khoản có thể có nhiều phiên đăng nhập và nhiều ghi chú. Mỗi ghi chú thuộc một chủ sở hữu và có thể có nhiều liên kết chia sẻ. Liên kết ghi nhận tài khoản tạo. Trường người nhận có thể để trống với liên kết không chỉ định tài khoản, còn chia sẻ đầu cuối cần một người nhận cụ thể. Khi xóa ghi chú, ràng buộc khóa ngoại của SQLite xóa theo các liên kết của ghi chú đó.
+
+\subsubsection{Ràng buộc và cấu hình lưu trữ}
+
+Tên tài khoản được ràng buộc duy nhất không phân biệt hoa thường. Đường dẫn tệp, bản băm định danh JWT và bản băm token chia sẻ cũng có ràng buộc duy nhất tại các bảng tương ứng. Ràng buộc kiểm tra trên bảng liên kết bảo đảm thời điểm hết hạn nằm sau thời điểm tạo. Với liên kết giới hạn số lần mở, bộ đếm phải nằm trong giới hạn cho phép. Các ràng buộc này bổ sung cho bước kiểm tra đầu vào và quyền ở tầng API.
+
+SQLite được khởi tạo với kiểm tra khóa ngoại, chế độ ghi nhật ký WAL, thiết lập đồng bộ \texttt{NORMAL}, thời gian chờ khi cơ sở dữ liệu bận là 5000 mili giây và tùy chọn \texttt{secure\_delete}. Server dùng truy vấn có tham số để truyền các giá trị đầu vào. Tùy chọn \texttt{secure\_delete} áp dụng cho thao tác bên trong SQLite. Các tệp bản mã nằm trong thư mục riêng và được quản lý theo vòng đời của ghi chú.
+
+Thư mục dữ liệu chứa tệp cơ sở dữ liệu \texttt{lab02.sqlite3} và thư mục con \texttt{notes}. Tên tệp gốc phục vụ hiển thị. Đường dẫn đọc hoặc ghi tệp được dựng từ mã định danh ghi chú do Server sinh. Server giữ khóa thư mục dữ liệu khi chạy để giới hạn việc hai tiến trình máy chủ đồng thời dùng cùng một kho lưu trữ.
+
+\subsection{Đồng bộ giữa cơ sở dữ liệu và hệ thống tệp}
+
+Một lần tải lên tác động đến cả SQLite và hệ thống tệp. Nếu tiến trình bị ngắt giữa hai thao tác, bản ghi và tệp trên đĩa có thể ở hai trạng thái khác nhau. Để xử lý tình huống này, Server thực hiện các bước sau.
+
+\begin{enumerate}
+    \item \textbf{Tạo ghi chú.} API kiểm tra phiên, tên hiển thị và kích thước gói. Gói nhị phân được giới hạn theo tệp gốc 10~MiB cộng phần nonce và thẻ xác thực. Server sinh UUID cho ghi chú, tính bản băm SHA-256 của gói, ghi vào tệp \texttt{.part}, thêm bản ghi siêu dữ liệu rồi đổi tên thành tệp \texttt{.enc}. Nếu thao tác gặp lỗi khi tiến trình vẫn đang chạy, Server thử hoàn tác bản ghi đã thêm và dọn tệp tạm.
+    \item \textbf{Đọc ghi chú.} Sau bước phân quyền, Server tìm tệp theo mã định danh, đọc đủ số byte được ghi nhận và đối chiếu bản băm với siêu dữ liệu trước khi trả gói. Bước đối chiếu này phát hiện sai lệch với bản ghi đang lưu. Client kiểm tra thẻ xác thực GCM khi giải mã bằng khóa ghi chú.
+    \item \textbf{Xóa ghi chú.} Server đổi tên tệp sang \texttt{.deleting} rồi xóa bản ghi trong SQLite. Nếu xóa bản ghi gặp lỗi, Server đưa tệp về tên ban đầu. Sau khi xóa bản ghi thành công, Server dọn tệp chờ xóa.
+\end{enumerate}
+
+Khi khởi động, Server kiểm tra các tệp \texttt{.part} và \texttt{.deleting}. Nếu bản ghi còn tồn tại và thiếu tệp \texttt{.enc}, Server đưa tệp đang xử lý về tên chính thức. Nếu bản ghi đã mất hoặc tệp chính thức đã tồn tại, Server dọn tệp tạm tương ứng. Quy tắc phục hồi này xử lý các trạng thái trung gian được tạo bởi thao tác ghi và xóa của ứng dụng.
+
+\subsection{Môi trường thực thi và thư viện sử dụng}
+\label{subsec:lab02-server-build-environment}
+
+Mốc kiểm thử cục bộ dùng bản dựng Debug trên macOS 15.8.3 (ARM64). Cấu hình này tắt TUI vì tên \texttt{bold} trong FTXUI bị nhập nhằng với một định danh của macOS SDK ở bản build mặc định. Bảng~\ref{tab:lab02-server-toolchain} ghi phiên bản công cụ và thư viện dùng khi kiểm thử, cùng phiên bản FTXUI được ghim cho cấu hình có TUI.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \caption{Môi trường biên dịch, kiểm thử và các thư viện chính}
+    \label{tab:lab02-server-toolchain}
+    \begin{tabular}{@{}p{.25\linewidth}p{.23\linewidth}p{.46\linewidth}@{}}
+        \hline
+        \textbf{Thành phần} & \textbf{Phiên bản} & \textbf{Vai trò} \\
+        \hline
+        C++ & C++17 & Chuẩn ngôn ngữ của đồ án. \\
+        Apple Clang & 17.0.0 & Biên dịch mã nguồn C++. \\
+        CMake / CTest & 4.2.3 & Cấu hình bản dựng và chạy bộ kiểm thử. \\
+        Ninja & 1.13.2 & Thực thi quá trình biên dịch do CMake cấu hình. \\
+        OpenSSL & 3.6.3 & Thư viện mật mã cho xử lý mật khẩu, JWT và dữ liệu ghi chú. \\
+        SQLite & 3.43.2 (SDK) & Lưu trữ tài khoản, phiên và siêu dữ liệu. \\
+        cpp-httplib & 0.69.0 & Phục vụ HTTP ở Server và gửi yêu cầu ở Client. \\
+        nlohmann/json & 3.12.0 & Đọc và tạo dữ liệu JSON. \\
+        jwt-cpp & 0.7.2 & Tạo và xác thực token phiên. \\
+        FTXUI & 5.0.0 & Thư viện giao diện terminal dùng khi bật TUI. \\
+        \hline
+    \end{tabular}
+\end{table}

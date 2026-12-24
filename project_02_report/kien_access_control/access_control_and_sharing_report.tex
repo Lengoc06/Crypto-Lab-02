@@ -1,0 +1,295 @@
+% !TeX program = xelatex
+% Báo cáo riêng phần Kiểm soát Truy cập & Chia sẻ (Crypto-Lab-02)
+% Thành viên phụ trách: Nguyễn Trung Kiên (24127068) - nhánh feature/access-control
+% Lưu ý: Khi ghép vào báo cáo tổng dùng fit_hcmus.sty, sao chép toàn bộ nội dung
+% nằm giữa cặp đánh dấu BEGIN KIEN SECTION và END KIEN SECTION.
+% Thư mục ảnh đi kèm: project_02_report/kien_access_control/figures/ (flow_create_share.png,
+% flow_access_verification.png, flow_revoke_cleanup.png).
+
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[top=2.2cm,bottom=2.2cm,left=2.5cm,right=2.0cm]{geometry}
+\usepackage{fontspec}
+\IfFontExistsTF{Times New Roman}
+  {\setmainfont{Times New Roman}}
+  {\setmainfont{TeX Gyre Termes}}
+\IfFontExistsTF{Consolas}
+  {\setmonofont[Scale=0.88]{Consolas}}
+  {\setmonofont[Scale=0.88]{TeX Gyre Cursor}}
+
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\graphicspath{{figures/}{kien_access_control/figures/}{project_02_report/kien_access_control/figures/}}
+
+\renewcommand{\contentsname}{Mục lục}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+
+\title{\textbf{Crypto-Lab-02: Ứng dụng Chia sẻ Ghi chú Bảo mật}\\[4pt]
+\large Phần báo cáo: Kiểm soát Truy cập \& Chia sẻ (Access Control \& Sharing Engine)}
+\author{Nguyễn Trung Kiên (24127068) --- Nhánh \texttt{feature/access-control}}
+\date{Tháng 12 năm 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\clearpage
+
+% === BEGIN KIEN SECTION (copy vào main.tex dùng fit_hcmus.sty) ===
+
+\section{Kiểm soát Truy cập và Chia sẻ (Access Control \& Sharing Engine)}
+
+\subsection{Tổng quan và Kiến trúc Phân lớp}
+
+Trong mô hình máy chủ không biết trước nội dung (\textit{Zero-Knowledge Server}) của ứng dụng \textbf{Crypto-Lab-02}, máy chủ chỉ lưu trữ bản mã (\textit{ciphertext}) của ghi chú cùng siêu dữ liệu (\textit{metadata}) phục vụ xác thực và phân quyền; dữ liệu gốc (\textit{plaintext}) và khóa giải mã dữ liệu (\textit{DEK}) tuyệt đối không xuất hiện dưới dạng thô trên máy chủ.
+
+Phân hệ \textbf{Access Control \& Sharing Engine} (không gian tên \texttt{crypto\_lab02::access}) đảm nhiệm toàn bộ vòng đời kiểm soát chia sẻ ghi chú: tạo liên kết tạm thời có thời hạn và giới hạn lượt xem, xác thực quyền truy cập theo đúng thứ tự bắt buộc, thu hồi liên kết trước hạn (\textit{revoke}) và tự động dọn dẹp dữ liệu hết hạn. Phân hệ được thiết kế theo kiến trúc phân lớp rõ ràng, tách biệt hoàn toàn logic nghiệp vụ khỏi tầng lưu trữ cơ sở dữ liệu như trình bày trong Bảng~\ref{tab:ac-architecture}.
+
+\begin{table}[H]
+\centering
+\caption{Phân lớp kiến trúc phân hệ Kiểm soát Truy cập và Chia sẻ.}
+\label{tab:ac-architecture}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{L{2.85cm} L{5.3cm} Y}
+\toprule
+\textbf{Thành phần} & \textbf{Tệp mã nguồn chính} & \textbf{Vai trò và trách nhiệm} \\
+\midrule
+Kiểu dữ liệu \& hằng số &
+\texttt{access\_types.hpp} &
+Định nghĩa ba chế độ chia sẻ (\texttt{url\_public}, \texttt{url\_auth}, \texttt{e2ee\_direct}), mã trạng thái HTTP (\texttt{200}, \texttt{201}, \texttt{204}, \texttt{400}, \texttt{401}, \texttt{403}, \texttt{404}, \texttt{410}), ngữ cảnh người gọi (\texttt{ActorContext}), siêu dữ liệu E2EE (\texttt{E2eeMetadata}), bản ghi \texttt{ShareRecord} và thống kê dọn dẹp \texttt{CleanupStats}. \\
+
+Tiện ích token \& mật mã &
+\texttt{token\_utils.hpp}\newline
+\texttt{token\_utils\_common.cpp}\newline
+\texttt{token\_utils.cpp} &
+Sinh token 256-bit bằng CSPRNG (\texttt{RAND\_bytes}), mã hóa Base64URL không padding, sinh \texttt{UUIDv4}, băm \texttt{SHA-256} qua OpenSSL 3 (\texttt{EVP\_sha256}), so sánh hằng thời gian (\texttt{CRYPTO\_memcmp}) và xóa sạch bộ nhớ nhạy cảm (\texttt{OPENSSL\_cleanse}). \\
+
+Chính sách phân quyền &
+\texttt{access\_policy.hpp}\newline
+\texttt{access\_policy.cpp} &
+Kiểm tra quyền sở hữu ghi chú và liên kết (chống IDOR), hợp lệ hóa tham số tạo liên kết và thực thi tuần tự 5 bước xác thực trước khi trừ lượt truy cập. \\
+
+Giao diện lưu trữ &
+\texttt{share\_store.hpp} &
+Định nghĩa giao diện trừu tượng \texttt{IShareStore} tách biệt nghiệp vụ khỏi công nghệ cơ sở dữ liệu, thuận tiện cho kiểm thử và mở rộng về sau. \\
+
+Lưu trữ SQLite3 &
+\texttt{sqlite\_share\_store.hpp}\newline
+\texttt{sqlite\_share\_store.cpp} &
+Cài đặt \texttt{SqliteShareStore} thao tác trên bảng \texttt{share\_links} bằng 100\% truy vấn tham số hóa (\textit{Prepared Statements}), bọc tài nguyên theo RAII và cập nhật nguyên tử chống xung đột đồng thời. \\
+
+Lưu trữ In-Memory &
+\texttt{in\_memory\_share\_store.hpp}\newline
+\texttt{in\_memory\_share\_store.cpp} &
+Cài đặt \texttt{InMemoryShareStore} an toàn đa luồng bằng khóa loại trừ (\texttt{std::mutex}), phục vụ kiểm thử đơn vị độc lập không phụ thuộc ổ đĩa. \\
+
+Điều phối nghiệp vụ &
+\texttt{access\_manager.hpp}\newline
+\texttt{access\_manager.cpp} &
+Cung cấp lớp dịch vụ \texttt{AccessManager} điều phối tạo liên kết, xác thực truy cập, thu hồi theo mã định danh hoặc theo token, liệt kê liên kết và kích hoạt dọn dẹp. \\
+
+Luồng nền dọn dẹp &
+\texttt{share\_cleanup\_scheduler.hpp}\newline
+\texttt{share\_cleanup\_scheduler.cpp} &
+Vận hành luồng nền \texttt{ShareCleanupScheduler} định kỳ mỗi 60 giây để xóa bản ghi hết hạn/đủ lượt/đã hủy và dừng an toàn thông qua \texttt{std::condition\_variable}. \\
+
+Bộ kiểm thử &
+\texttt{test\_access\_control.cpp} &
+Bao phủ kiểm thử đơn vị, kiểm thử âm (\textit{negative tests}), tích hợp SQLite3 trong bộ nhớ (\texttt{:memory:}), mô phỏng tranh chấp 16 luồng và kiểm thử luồng dọn dẹp. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Thiết kế Cơ chế Kiểm soát Truy cập và URL Tạm thời}
+
+\subsubsection{Ma trận phân quyền và phòng chống IDOR}
+
+Mọi thao tác quản trị (tạo liên kết, liệt kê liên kết, thu hồi liên kết) đều đi qua bước kiểm tra danh tính và quyền sở hữu tại \texttt{AccessPolicy}. Bảng~\ref{tab:rbac-matrix} tổng hợp ma trận phân quyền cho bốn nhóm chủ thể.
+
+\begin{table}[H]
+\centering
+\caption{Ma trận phân quyền (RBAC / Ownership) đối với tài nguyên ghi chú và liên kết chia sẻ.}
+\label{tab:rbac-matrix}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{L{3.2cm} C{2.6cm} C{2.6cm} C{2.4cm} Y}
+\toprule
+\textbf{Chủ thể} & \textbf{Quản trị share của chính mình} & \textbf{Quản trị share của người khác} & \textbf{Truy cập \texttt{url\_public}} & \textbf{Truy cập \texttt{url\_auth} / \texttt{e2ee\_direct}} \\
+\midrule
+Chưa đăng nhập & \texttt{401} & \texttt{401} & Hợp lệ nếu qua 5 bước & \texttt{401 Unauthorized} \\
+Chủ sở hữu (Owner) & \texttt{200/201/204} & --- & Hợp lệ nếu qua 5 bước & Hợp lệ nếu đúng người nhận (hoặc không chỉ định) \\
+Người nhận hợp lệ & --- & \texttt{403} & Hợp lệ nếu qua 5 bước & \texttt{200 OK} khi qua đủ 5 bước \\
+Người dùng khác & --- & \texttt{403} & Hợp lệ nếu qua 5 bước & \texttt{403 Forbidden} (sai người nhận) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Để ngăn chặn tấn công tham chiếu đối tượng trực tiếp không an toàn (\textit{IDOR --- Insecure Direct Object Reference}):
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt]
+  \item Toàn bộ định danh người dùng, ghi chú và liên kết chia sẻ sử dụng chuẩn \textbf{UUIDv4} 128-bit sinh ngẫu nhiên mật mã thay vì số nguyên tự tăng, loại bỏ khả năng dò quét tuần tự tài nguyên.
+  \item Mọi yêu cầu tạo, liệt kê hoặc thu hồi liên kết đều đối chiếu trực tiếp giữa \texttt{actor.user\_id} (rút trích từ JWT đã xác thực) và chủ sở hữu ghi chú (\texttt{note\_owner\_id}) hoặc người tạo liên kết (\texttt{created\_by}) trước khi thao tác trên cơ sở dữ liệu.
+\end{itemize}
+
+\subsubsection{Sinh và bảo vệ token URL tạm thời}
+
+Cơ chế bảo mật URL tạm thời áp dụng bốn lớp bảo vệ liên tiếp:
+\begin{enumerate}[leftmargin=1.6em, itemsep=2pt]
+  \item \textbf{Sinh token độ ngẫu nhiên cao (CSPRNG):} Mỗi liên kết được cấp một chuỗi \texttt{raw\_token} gồm 32 byte (256 bit entropy) sinh từ \texttt{RAND\_bytes} của OpenSSL 3, mã hóa theo chuẩn Base64URL không padding (43 ký tự thuộc tập \texttt{[A-Za-z0-9\_-]}). Không gian mẫu $2^{256}$ khiến việc đoán mò token hoàn toàn bất khả thi trong thực tế.
+  \item \textbf{Chỉ lưu giá trị băm trên máy chủ:} \texttt{raw\_token} và đường dẫn chia sẻ chỉ được trả về đúng một lần cho chủ sở hữu tại thời điểm tạo. Trong bảng \texttt{share\_links}, máy chủ chỉ lưu giá trị băm \texttt{token\_hash} = SHA-256(\texttt{raw\_token}) dưới dạng 64 ký tự thập lục phân chữ thường. Ngay cả khi tệp cơ sở dữ liệu SQLite bị rò rỉ, kẻ tấn công không thể khôi phục các liên kết chia sẻ đang hoạt động.
+  \item \textbf{Tách khóa giải mã qua URL Fragment:} Khóa giải mã ghi chú (\texttt{DEK}) trong chế độ chia sẻ bằng URL được phía client gắn ở phần \texttt{\#key=...}. Theo đặc tả HTTP, trình duyệt và ứng dụng khách không gửi phần fragment sau dấu \texttt{\#} lên máy chủ; hàm \texttt{strip\_url\_fragment} cũng hỗ trợ loại bỏ fragment khi chuẩn hóa đường dẫn.
+  \item \textbf{Chống rò rỉ kênh kề và bộ nhớ:} Các bộ đệm tạm chứa byte ngẫu nhiên hoặc digest được xóa sạch ngay sau khi dùng bằng \texttt{OPENSSL\_cleanse}. Việc đối chiếu giá trị băm token sử dụng hàm hằng thời gian \texttt{CRYPTO\_memcmp} nhằm ngăn tấn công phân tích thời gian (\textit{timing attack}).
+\end{enumerate}
+
+\subsubsection{Siêu dữ liệu và ba chế độ chia sẻ}
+
+Mỗi bản ghi trong bảng \texttt{share\_links} gắn kèm đầy đủ các tham số kiểm soát: thời điểm hết hạn \texttt{expires\_at} (theo mốc Unix UTC, cho phép thời lượng sống từ 1 giây đến 30 ngày), giới hạn lượt truy cập \texttt{max\_access\_count} (giá trị rỗng tương ứng không giới hạn lượt xem), cờ bắt buộc xác thực \texttt{require\_auth}, định danh người nhận \texttt{recipient\_user\_id} (hỗ trợ đối chiếu tên người dùng không phân biệt hoa thường khớp \texttt{COLLATE NOCASE} của SQLite) và cờ tự động xóa ghi chú khi hết hạn \texttt{auto\_delete\_note\_on\_expire}. Hệ thống hỗ trợ ba chế độ:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt]
+  \item \textbf{\texttt{url\_public}:} Ai sở hữu liên kết hợp lệ đều truy cập được bản mã trong phạm vi thời hạn và số lượt xem còn lại.
+  \item \textbf{\texttt{url\_auth}:} Bắt buộc người truy cập đăng nhập bằng JWT hợp lệ; có thể ràng buộc đúng một người nhận duy nhất.
+  \item \textbf{\texttt{e2ee\_direct}:} Bắt buộc xác thực JWT kèm người nhận chỉ định và lưu đủ 5 trường siêu dữ liệu trao đổi khóa Diffie-Hellman bất đồng bộ (khóa công khai tạm thời của người gửi, salt HKDF, bản mã khóa DEK bọc, IV và thẻ xác thực GCM), được ràng buộc toàn vẹn trực tiếp bởi điều kiện \texttt{CHECK} trong lược đồ SQLite.
+\end{itemize}
+
+\subsection{Sơ đồ Luồng Chia sẻ và Xác thực Truy cập}
+
+\subsubsection{Luồng tạo URL chia sẻ tạm thời / E2EE}
+
+Hình~\ref{fig:create-share} mô tả trình tự xử lý khi chủ sở hữu gửi yêu cầu tạo liên kết chia sẻ. Toàn bộ bước xác thực quyền sở hữu và hợp lệ hóa tham số được thực hiện trước khi sinh khóa ngẫu nhiên và ghi xuống cơ sở dữ liệu.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{flow_create_share.png}
+  \caption{Sơ đồ tuần tự luồng tạo URL chia sẻ tạm thời hoặc chia sẻ E2EE.}
+  \label{fig:create-share}
+\end{figure}
+
+\subsubsection{Thứ tự xác thực 5 bước bắt buộc khi truy cập URL}
+
+Khi nhận yêu cầu truy cập \texttt{GET /api/v1/shares/\{raw\_token\}}, phương thức \texttt{AccessManager::}\allowbreak\texttt{access\_share} thực thi nghiêm ngặt thứ tự 5 bước theo đúng đặc tả kỹ thuật (minh họa tại Hình~\ref{fig:access-verify}). Thiết kế đặt bước kiểm tra thu hồi và hết hạn (Bước 2, 3) trước bước xác thực người dùng (Bước 4) giúp phản hồi đúng trạng thái \texttt{410 Gone} cho liên kết đã vô hiệu hóa, đồng thời đặt bước trừ lượt (Bước 5) ở cuối cùng để các yêu cầu thiếu JWT hoặc sai người nhận (\texttt{401}/\texttt{403}) không làm tiêu hao lượt xem hợp lệ của người nhận thật.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth,height=0.76\textheight,keepaspectratio]{flow_access_verification.png}
+  \caption{Sơ đồ quy trình xác thực 5 bước bắt buộc khi truy cập liên kết chia sẻ.}
+  \label{fig:access-verify}
+\end{figure}
+
+\subsubsection{Luồng thu hồi liên kết, xóa ghi chú và tự động dọn dữ liệu}
+
+Hình~\ref{fig:revoke-cleanup} tổng hợp ba cơ chế vô hiệu hóa dữ liệu: (1) chủ sở hữu chủ động thu hồi trước hạn (\textit{revoke}) theo mã \texttt{share\_id} hoặc theo \texttt{raw\_token} với tính chất lũy đẳng (\textit{idempotent}, trả \texttt{204 No Content}); (2) khi xóa ghi chú gốc, ràng buộc khóa ngoại \texttt{ON DELETE CASCADE} lập tức xóa toàn bộ liên kết liên quan; và (3) luồng nền \texttt{ShareCleanupScheduler} chạy định kỳ mỗi 60 giây để dọn sạch các bản ghi hết hạn, đã thu hồi hoặc đã dùng hết lượt xem.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{flow_revoke_cleanup.png}
+  \caption{Sơ đồ tuần tự luồng thu hồi chia sẻ, xóa liên tầng và dọn dẹp tự động định kỳ.}
+  \label{fig:revoke-cleanup}
+\end{figure}
+
+\subsection{Chi tiết Cài đặt, Thách thức và Giải pháp Kỹ thuật}
+
+\subsubsection{Chống xung đột đồng thời (Race Condition / TOCTOU)}
+
+\textbf{Thách thức:} Nếu máy chủ đọc số lượt hiện tại rồi mới tăng lên bằng hai thao tác tách rời, khi nhiều yêu cầu gửi đồng thời vào một liên kết chỉ còn 1 lượt xem (\texttt{max\_access\_count} = 1), các luồng có thể cùng đọc thấy \texttt{access\_count} = 0 và đều được cấp bản mã (lỗi \textit{Time-of-Check to Time-of-Use}).
+
+\textbf{Giải pháp:} \texttt{SqliteShareStore} hợp nhất việc kiểm tra và tăng bộ đếm thành \textbf{một phép cập nhật nguyên tử duy nhất} kết hợp khóa \texttt{std::mutex} ở tầng ứng dụng. Bản ghi chỉ được tăng bộ đếm thêm 1 khi thỏa mãn đồng thời bốn điều kiện:
+\begin{align*}
+  &\text{token\_hash} = h \;\land\;
+  \text{revoked\_at} = \text{NULL} \;\land\;
+  \text{expires\_at} > t_{\text{now}} \\
+  &\quad \land\; \bigl(\text{max\_access\_count} = \text{NULL} \;\lor\; \text{access\_count} < \text{max\_access\_count}\bigr).
+\end{align*}
+Máy chủ chỉ trả về \texttt{200 OK} khi số dòng bị tác động bởi SQLite bằng đúng 1; nếu bằng 0, hệ thống tra cứu trạng thái hiện hành để phân biệt chính xác mã \texttt{404 Not Found} (không tồn tại) hay \texttt{410 Gone} (đã thu hồi, hết hạn hoặc vượt lượt xem). Tầng cơ sở dữ liệu đồng thời giữ ràng buộc \texttt{CHECK} đảm bảo \texttt{access\_count} không bao giờ vượt quá \texttt{max\_access\_count}.
+
+\subsubsection{Chống SQL Injection và quản lý tài nguyên an toàn (RAII)}
+
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt]
+  \item \textbf{Truy vấn tham số hóa 100\%:} Mọi thao tác đọc, thêm, cập nhật và xóa trên bảng \texttt{share\_links} và tra cứu \texttt{users} đều biên dịch qua \textit{Prepared Statements} của SQLite3 và gắn dữ liệu với cờ sao chép an toàn (\texttt{SQLITE\_TRANSIENT}), hoàn toàn không ghép chuỗi đầu vào người dùng vào câu truy vấn.
+  \item \textbf{Quản lý vòng đời theo RAII:} Mọi tay cầm câu lệnh được bọc bằng con trỏ thông minh kèm hàm hủy tự động (\textit{custom deleter}) để đảm bảo luôn giải phóng tài nguyên trên mọi nhánh thoát sớm, ngăn chặn rò rỉ bộ nhớ dưới AddressSanitizer/LeakSanitizer.
+  \item \textbf{Giao dịch nguyên tử cho dọn dẹp:} Tác vụ \texttt{delete\_expired\_or\_exhausted} thực thi trong một giao dịch ghi tức thời (\texttt{BEGIN IMMEDIATE}, \texttt{COMMIT}, \texttt{ROLLBACK}) nhằm thu thập nhất quán danh sách \texttt{note\_ids\_to\_delete} (với các liên kết bật cờ tự xóa ghi chú) trước khi xóa các bản ghi liên kết tương ứng.
+  \item \textbf{Cấu hình PRAGMA bảo mật:} Kết nối SQLite bật khóa ngoại (\texttt{foreign\_keys = ON}), nhật ký ghi trước (\texttt{journal\_mode = WAL}), chờ khóa 5 giây (\texttt{busy\_timeout = 5000}) và ghi đè khi xóa (\texttt{secure\_delete = ON}).
+\end{itemize}
+
+\subsubsection{Dừng luồng nền an toàn và xử lý lệch đồng hồ}
+
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt]
+  \item \textbf{Tránh deadlock khi tắt máy chủ:} Khi dừng \texttt{ShareCleanupScheduler}, cờ yêu cầu dừng được bật dưới khóa mutex, biến điều kiện đánh thức luồng ngay lập tức và thao tác chờ kết thúc luồng (\textit{join}) được thực hiện ngoài phạm vi khóa; nhờ đó không xảy ra deadlock kể cả khi callback dọn dẹp truy vấn trạng thái của bộ lập lịch.
+  \item \textbf{Tính lũy đẳng khi thu hồi:} Thao tác thu hồi cập nhật mốc \texttt{revoked\_at} bằng giá trị hiện có nếu đã bị hủy trước đó, hoặc lấy giá trị lớn hơn giữa thời điểm hiện tại và \texttt{created\_at}, tránh vi phạm ràng buộc \texttt{CHECK} khi có lệch đồng hồ nhỏ và đảm bảo gọi \texttt{DELETE} lặp lại vẫn trả về \texttt{204 No Content}.
+\end{itemize}
+
+\subsection{Kiểm thử và Đánh giá Bảo mật}
+
+Bộ kiểm thử tự động trong \texttt{project\_02\_test/test\_access\_control.cpp} được tích hợp vào CTest dưới tên \texttt{access\_control\_and\_sharing} (target \texttt{test\_access\_control}), kiểm chứng cả hai tầng lưu trữ \texttt{InMemoryShareStore} và \texttt{SqliteShareStore} (chạy trên SQLite3 thực tế chế độ \texttt{:memory:} đã khởi tạo bằng lược đồ chính thức của nhóm). Bảng~\ref{tab:ac-tests} tóm tắt 6 nhóm kịch bản đã kiểm thử.
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp các nhóm kịch bản kiểm thử phân hệ Kiểm soát Truy cập và Chia sẻ.}
+\label{tab:ac-tests}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{L{3.5cm} Y C{2.1cm}}
+\toprule
+\textbf{Nhóm kiểm thử} & \textbf{Kịch bản kiểm chứng (gồm kiểm thử âm)} & \textbf{Kết quả} \\
+\midrule
+Token \& OpenSSL Crypto &
+Token Base64URL 43 ký tự ngẫu nhiên duy nhất; từ chối token rỗng, ngắn hoặc chứa ký tự sai (\texttt{/}, \texttt{+}, \texttt{=}, \texttt{\#}, khoảng trắng); cấu trúc UUIDv4 chuẩn RFC 4122; vector chuẩn SHA-256 cho chuỗi rỗng và ``\texttt{abc}''; \texttt{constant\_time\_equals}; \texttt{secure\_wipe}; xử lý đường dẫn và cắt fragment URL. &
+Đạt \\
+
+RBAC \& hợp lệ hóa đầu vào &
+Chặn \texttt{401} khi chưa đăng nhập và \texttt{403} khi không phải chủ sở hữu (chống IDOR); từ chối \texttt{400} với TTL ngoài khoảng $[1, 30\text{ ngày}]$, \texttt{max\_views < 0}, chỉ định người nhận nhưng \texttt{require\_auth = false}, hoặc thiếu trường E2EE; xác nhận DB không lưu \texttt{raw\_token}. &
+Đạt \\
+
+Thứ tự xác thực 5 bước &
+Kiểm tra \texttt{404} với token sai/không tồn tại; \texttt{410} cho liên kết bị hủy hoặc hết hạn kể cả khi người gọi chưa đăng nhập (ưu tiên Bước 2, 3 trước Bước 4); xác nhận lỗi \texttt{401}/\texttt{403} không tăng \texttt{access\_count}; khớp tên người dùng không phân biệt hoa thường; giới hạn lượt và chế độ không giới hạn (\texttt{max\_views = 0}). &
+Đạt \\
+
+Tích hợp SQLite3 &
+Lưu và đọc đủ 3 chế độ \texttt{url\_public}, \texttt{url\_auth} (tự phân giải \texttt{recipient\_username} sang \texttt{users.id} và join ngược), \texttt{e2ee\_direct}; từ chối người nhận không tồn tại; thu hồi lũy đẳng theo ID và token; kiểm thử chuỗi tấn công SQL Injection; xác minh \texttt{ON DELETE CASCADE} khi xóa bản ghi \texttt{notes}. &
+Đạt \\
+
+Tranh chấp đồng thời (TOCTOU) &
+Phóng 16 luồng đồng thời vào liên kết \texttt{max\_views = 1} và \texttt{max\_views = 3} trên cả In-Memory lẫn SQLite3: chính xác 1 (hoặc 3) luồng nhận \texttt{200 OK}, các luồng còn lại nhận \texttt{410 Gone}, giá trị \texttt{access\_count} cuối cùng khớp tuyệt đối. &
+Đạt \\
+
+Dọn dẹp tự động nền &
+Chạy \texttt{ShareCleanupScheduler} với chu kỳ 15 ms, tịnh tiến đồng hồ vượt \texttt{expires\_at} đối với liên kết bật \texttt{auto\_delete\_note\_on\_expire}: liên kết hết hạn bị xóa khỏi DB, callback nhận đúng \texttt{note\_id}, liên kết còn hạn vẫn truy cập bình thường và dừng luồng sạch không rò rỉ bộ nhớ. &
+Đạt \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Kết quả quy trình CI bảo mật trên Pull Request \#5 (nhánh \texttt{feature/access-control}):} Toàn bộ 3/3 cổng kiểm tra tự động trên GitHub Actions đã vượt qua thành công:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt]
+  \item \textbf{Build, CTest, Sanitizers \& Cppcheck:} Biên dịch sạch với các cờ bảo mật (\texttt{-Wall}, \texttt{-Wextra}, \texttt{-Wformat=2}, \texttt{-Wformat-security}, \texttt{-Werror=format-security}), vượt qua bộ test CTest với OpenSSL 3 và SQLite3 thực tế dưới AddressSanitizer, LeakSanitizer, UndefinedBehaviorSanitizer và không phát sinh lỗi từ \texttt{Cppcheck}.
+  \item \textbf{Crypto SAST (Semgrep):} Không vi phạm quy tắc mật mã hay an toàn C/C++ (không dùng hàm sinh số ngẫu nhiên yếu, \texttt{memset}/\texttt{memcmp} thường trên dữ liệu nhạy cảm, hàm chuỗi không giới hạn hay thuật toán băm yếu).
+  \item \textbf{Secret Leak \& Library Security (Gitleaks, Trivy, FetchContent Pinning):} Không phát hiện bí mật bị mã hóa cứng trong toàn bộ lịch sử commit, các thư viện phụ thuộc đã được chốt phiên bản cố định. (Một cảnh báo dương tính giả ở chuỗi Base64 mẫu trong bài test đã được thay bằng chuỗi sinh động để lịch sử commit hoàn toàn sạch.)
+\end{itemize}
+
+\subsection{Hạn chế Hiện tại và Đề xuất Cải tiến Tương lai}
+
+Dù đã đáp ứng đầy đủ yêu cầu bảo mật cốt lõi của đồ án, phân hệ vẫn có thể tiếp tục hoàn thiện theo năm hướng sau khi mở rộng lên môi trường vận hành thực tế:
+
+\begin{enumerate}[leftmargin=1.6em, itemsep=3pt]
+  \item \textbf{Giới hạn tần suất yêu cầu (Rate Limiting):} Hiện tại chưa tích hợp bộ giới hạn lưu lượng theo địa chỉ IP hoặc theo tiền tố đường dẫn trước khi băm SHA-256 và truy vấn SQLite. Có thể bổ sung thuật toán \textit{Token Bucket} hoặc \textit{Sliding Window} ở tầng middleware HTTP nhằm ngăn tấn công từ chối dịch vụ (DoS) làm cạn tài nguyên.
+  \item \textbf{Bảo vệ hai lớp bằng mật khẩu phụ (\textit{Passphrase-Protected Shares}):} Ở chế độ \texttt{url\_public}, nếu liên kết chứa fragment \texttt{\#key=...} bị lộ qua lịch sử trình duyệt hoặc ứng dụng nhắn tin, người có liên kết có thể xem nội dung trong thời hạn còn hiệu lực. Hướng cải tiến là cho phép người gửi đặt thêm mã PIN hoặc mật khẩu phụ để client dẫn xuất khóa bọc \texttt{DEK} qua \texttt{Argon2id}.
+  \item \textbf{Xóa tệp ciphertext đồng bộ và nhật ký kiểm toán chuỗi băm:} \texttt{ShareCleanupScheduler} đã xuất danh sách \texttt{note\_ids\_to\_delete} qua hàm gọi lại (\textit{callback}), tuy nhiên khi tích hợp hoàn chỉnh cần nối trực tiếp tới tác vụ xóa an toàn tệp \texttt{.enc} trên đĩa và ghi nhận các sự kiện truy cập (\textit{created}, \textit{accessed}, \textit{denied}, \textit{revoked}) vào bảng \texttt{audit\_logs} kèm chuỗi băm nối tiếp chống sửa đổi (\textit{hash-chained audit log}).
+  \item \textbf{Mở rộng theo chiều ngang với PostgreSQL và Redis:} SQLite3 chế độ WAL phù hợp cho máy chủ đơn nút (\textit{single-node}). Nhờ giao diện trừu tượng \texttt{IShareStore}, hệ thống dễ dàng bổ sung \texttt{PostgresShareStore} hoặc lưu liên kết ngắn hạn trên Redis bằng TTL gốc và kịch bản Lua nguyên tử để triển khai đa nút chịu tải cao.
+  \item \textbf{Thu hồi thời gian thực và kiểm soát chính sách nâng cao:} Bổ sung kênh thông báo tức thời (WebSocket hoặc SSE) để ngắt phiên client đang mở ngay khi chủ sở hữu bấm thu hồi, đồng thời mở rộng tùy chọn giới hạn theo dải địa chỉ IP (\textit{CIDR allowlist}), khung giờ truy cập, chế độ chỉ xem có thủy vân động (\textit{watermark}) và thu hồi hàng loạt theo từng người nhận.
+\end{enumerate}
+
+% === END KIEN SECTION ===
+
+\end{document}
